@@ -192,7 +192,7 @@ export default function App() {
   </div>
   return <div className="app" onDragOver={e=>{e.preventDefault();if(!busy)setDragging(true)}} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))setDragging(false)}} onDrop={e=>{e.preventDefault();setDragging(false);if(busy)return;const file=e.dataTransfer.files[0];if(file)localFile(file);else {const url=e.dataTransfer.getData('text/uri-list')||e.dataTransfer.getData('text/plain');if(url)importLink(url)}}}>
     <header><h1 className="brand"><Icon name="film"/>vid-frame <span className="sr-only">– Video Frame Extractor</span></h1><span>Local processing · X link imports via server</span></header>
-    <input ref={input} type="file" accept="video/*,.mov,.mp4,.webm" hidden onChange={e=>{localFile(e.target.files[0]);e.target.value=''}}/>
+    <input ref={input} type="file" accept="video/*,.mov,.mp4,.webm" hidden onChange={e=>{localFile(e.currentTarget.files?.[0]);e.currentTarget.value=''}}/>
     <video ref={video} key={source?.url||'empty'} src={source?.url} preload="auto" muted playsInline hidden
       onLoadedMetadata={e=>{const v=e.currentTarget;setMeta({duration:v.duration,width:v.videoWidth,height:v.videoHeight});setStart(0);setEnd(v.duration)}}
       onLoadedData={()=>{setReady(true);if(auto.current){auto.current=false;extract(true)}}}
