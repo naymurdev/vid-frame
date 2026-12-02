@@ -1,22 +1,28 @@
 # vid-frame
 
-Extract screenshots from local videos and supported video URLs.
+A Next.js App Router + strict TypeScript tool for extracting screenshots from local videos and supported video links.
 
-## Local development
+## Development
 
-Requires Node.js 22+ and npm. Install `yt-dlp` on PATH for public X/Twitter video imports.
+Use Node.js 22+.
 
 ```sh
 npm install
-npm run server
-```
-
-In another terminal:
-
-```sh
 npm run dev
 ```
 
-Select an interval and output format, upload a video or import a public X post/direct HTTPS video URL, then browse and export screenshots. URL imports automatically start extraction. Direct URLs require CORS permission from the video host. The app uses timestamp-based sampling (not exact codec decoding), limits each batch to 1,500 frames, and limits link imports to 200 MB.
+Open http://localhost:3000. All local video extraction runs in the browser. Direct HTTPS video links require CORS permission from their host.
 
-The import server is for local development only. Before public deployment add authentication, quotas, isolated workers and network egress controls. Only import media you have permission to use. No private posts, login bypass or DRM bypass are supported.
+To enable public X/Twitter post imports locally, install yt-dlp on PATH and copy .env.example to .env.local, then set ENABLE_X_IMPORT=true. Restart Next.js. The Node.js route handles downloads; private posts, login bypass and DRM bypass are not supported. The route is disabled by default; before enabling it publicly, add authentication, request quotas, isolated workers, network egress restrictions and hosting-specific resource limits. The per-process concurrency guard is not a distributed rate limit. Only import media you have permission to use.
+
+## SEO and deployment
+
+Set SITE_URL to the final HTTPS origin at build time. Without it, the app deliberately emits noindex and blocks crawlers; canonical, sitemap entries and social image URLs are not fabricated. The page includes server-rendered metadata, a descriptive H1, explanatory content below the compact tool, a WebApplication JSON-LD record, a favicon, an Open Graph image, robots.txt and sitemap.xml.
+
+```sh
+npm run typecheck
+npm run build
+npm start
+```
+
+Frame-step sampling is timestamp-based, not exact codec decoding. Each batch is limited to 1,500 frames; remote files are limited to 200 MB. X import needs a Node.js environment with yt-dlp, writable temporary storage and sufficient execution time; static export alone does not support it.
