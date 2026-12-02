@@ -1,0 +1,214 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import JSZip from 'jszip'
+
+const MAX_FRAMES = 1500
+const MAX_BYTES = 200 * 1024 * 1024
+const X_HOSTS = new Set(['x.com','www.x.com','twitter.com','www.twitter.com','mobile.twitter.com'])
+function stamp(t) {
+  const ms = Math.max(0, Math.round(t * 1000))
+  return [Math.floor(ms / 60000), Math.floor(ms % 60000 / 1000)].map(n => String(n).padStart(2,'0')).join(':') + '.' + String(ms % 1000).padStart(3,'0')
+}
+function extension(blob) { return blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/webp' ? 'webp' : 'png' }
+function save(blob, name) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url; a.download = name
+  document.body.append(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 3000)
+}
+function seek(video, time) {
+  const target = Math.max(0, Math.min(video.duration - .001, time))
+  if (Math.abs(video.currentTime - target) < .0001 && video.readyState >= 2 && !video.seeking) return Promise.resolve()
+  return new Promise((resolve,reject) => {
+    const clean = () => { clearTimeout(timer); video.removeEventListener('seeked', done); video.removeEventListener('error', fail) }
+    const done = () => { clean(); resolve() }
+    const fail = () => { clean(); reject(new Error('Unable to seek this video.')) }
+    const timer = setTimeout(fail, 10000)
+    video.addEventListener('seeked', done); video.addEventListener('error', fail)
+    video.currentTime = target
+  })
+}
+const paths = {
+  upload:'M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5',
+  link:'M10 13a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2m2 6a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 6 6l2-2',
+  settings:'M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6',
+  extract:'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M8 8h8v8H8z',
+  download:'M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4',
+  left:'m15 18-6-6 6-6', right:'m9 18 6-6-6-6',
+  close:'m6 6 12 12M18 6 6 18',
+  film:'M4 3h16v18H4zM8 3v18M16 3v18M4 8h4m-4 8h4m8-8h4m-4 8h4'
+}
+function Icon({name}) { return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg> }
+function IconButton({name,label,...props}) { return <button title={label} aria-label={label} {...props}><Icon name={name}/></button> }
+
+export default function App() {
+  const [source,setSource] = useState(null)
+  const [meta,setMeta] = useState(null)
+  const [ready,setReady] = useState(false)
+  const [mode,setMode] = useState('0.5')
+  const [fps,setFps] = useState(30)
+  const [nth,setNth] = useState(1)
+  const [start,setStart] = useState(0)
+  const [end,setEnd] = useState(0)
+  const [format,setFormat] = useState('image/png')
+  const [showSettings,setShowSettings] = useState(false)
+  const [showLink,setShowLink] = useState(false)
+  const [link,setLink] = useState('')
+  const [importing,setImporting] = useState(false)
+  const [progress,setProgress] = useState(null)
+  const [frames,setFrames] = useState([])
+  const [search,setSearch] = useState('')
+  const [selected,setSelected] = useState(null)
+  const [expanded,setExpanded] = useState(false)
+  const [exporting,setExporting] = useState(false)
+  const [error,setError] = useState('')
+  const [dragging,setDragging] = useState(false)
+  const input = useRef(null), video = useRef(null), rail = useRef(null)
+  const auto = useRef(false), lock = useRef(false), touch = useRef(null)
+  const ownedSource = useRef(null), ownedFrames = useRef([])
+  const busy = importing || !!progress || exporting
+  const visible = useMemo(() => frames.filter(f => f.label.includes(search.trim())),[frames,search])
+  const index = visible.findIndex(f => f.id === selected)
+  const active = visible[index] || visible[0]
+  function clearFrames() {
+    ownedFrames.current.forEach(f => URL.revokeObjectURL(f.url))
+    ownedFrames.current = []; setFrames([]); setSelected(null); setSearch(''); setExpanded(false)
+  }
+  useEffect(() => () => {
+    if (ownedSource.current) URL.revokeObjectURL(ownedSource.current)
+    ownedFrames.current.forEach(f => URL.revokeObjectURL(f.url))
+  }, [])
+  function load(file, automatic = false) {
+    if (!file || (!file.type.startsWith('video/') && !/\.(mp4|mov|webm|m4v|ogv)$/i.test(file.name))) throw new Error('Choose a supported video file.')
+    clearFrames()
+    if (ownedSource.current) URL.revokeObjectURL(ownedSource.current)
+    const url = URL.createObjectURL(file); ownedSource.current = url
+    auto.current = automatic; setReady(false); setMeta(null); setError('')
+    setSource({url,name:file.name})
+  }
+  function localFile(file) { if (!file || busy || lock.current) return; try {load(file)} catch(e){setError(e.message)} }
+  async function importLink(raw = link) {
+    if (busy || lock.current) return
+    lock.current = true; setImporting(true); setError('')
+    try {
+      const url = new URL(raw.trim())
+      if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Paste a public HTTPS video URL.')
+      const social = X_HOSTS.has(url.hostname)
+      const response = await fetch(social ? '/api/import' : url.href, social ? {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url:url.href})
+      } : {credentials:'omit', referrerPolicy:'no-referrer'})
+      if (!response.ok) {
+        let message = 'Video import failed (' + response.status + ').'
+        if (social) { try { message = (await response.json()).error || message } catch {} }
+        throw new Error(message)
+      }
+      const type = (response.headers.get('content-type') || '').split(';')[0]
+      if (!type.startsWith('video/')) throw new Error('The link did not return a video file. Use a direct video URL or public X post.')
+      if (Number(response.headers.get('content-length')) > MAX_BYTES) throw new Error('Video exceeds 200 MB.')
+      if (!response.body) throw new Error('Empty video response.')
+      const reader = response.body.getReader(), chunks = []; let size = 0
+      try {
+        while (true) {
+          const {done,value} = await reader.read()
+          if (done) break
+          size += value.byteLength
+          if (size > MAX_BYTES) throw new Error('Video exceeds 200 MB.')
+          chunks.push(value)
+        }
+      } finally { await reader.cancel().catch(() => {}) }
+      load(new File(chunks, social ? 'x-video.mp4' : url.pathname.split('/').pop() || 'video.mp4', {type}),true)
+      setShowLink(false)
+    } catch(e) { setError(e instanceof TypeError ? 'Unable to fetch video. Direct hosts must allow CORS; X imports require the local backend.' : e.message) }
+    finally { lock.current = false; setImporting(false) }
+  }
+  async function extract(full = false) {
+    const v = video.current
+    if (!v || v.readyState < 2 || lock.current) return
+    const from = full ? 0 : Math.max(0,Number(start))
+    const to = full ? v.duration : Math.min(v.duration,Number(end))
+    const step = mode === 'frame' ? Math.max(1,Number(nth)||1)/Math.min(120,Math.max(1,Number(fps)||30)) : Math.max(.05,Number(mode)||.5)
+    const total = Math.ceil((to-from)/step)
+    if (!Number.isFinite(total) || total <= 0) {setError('Choose a valid start and end time.');return}
+    if (total > MAX_FRAMES) {setError('Choose a shorter range or longer interval (maximum 1,500 frames).');return}
+    lock.current = true; setError(''); clearFrames(); v.pause()
+    setProgress({done:0,total})
+    const canvas = document.createElement('canvas'); canvas.width = v.videoWidth; canvas.height = v.videoHeight
+    const ctx = canvas.getContext('2d')
+    const result = []
+    try {
+      if (!ctx) throw new Error('Canvas is unavailable.')
+      for (let i=0;i<total;i++) {
+        const time = Math.min(v.duration-.001,from+i*step)
+        await seek(v,time)
+        ctx.drawImage(v,0,0)
+        const blob = await new Promise(resolve => canvas.toBlob(resolve,format,.95))
+        if (!blob) throw new Error('Could not encode frame.')
+        const label = stamp(time)
+        result.push({id:i,label,blob,url:URL.createObjectURL(blob),name:'frame-'+label.replace(/[:.]/g,'-')+'.'+extension(blob)})
+        setProgress({done:i+1,total})
+      }
+    } catch(e) {setError(e.message)}
+    finally {ownedFrames.current=result;setFrames(result);setSelected(result[0]?.id ?? null);setProgress(null);lock.current=false}
+  }
+  function navigate(delta) {
+    if (!visible.length) return
+    const target = Math.max(0,Math.min(visible.length-1,(index<0?0:index)+delta))
+    setSelected(visible[target].id)
+  }
+  useEffect(() => {
+    const handler = e => {
+      if (['INPUT','SELECT','TEXTAREA','BUTTON'].includes(e.target.tagName)) return
+      if (e.key === 'Escape') setExpanded(false)
+      if (visible.length && ['ArrowLeft','ArrowRight'].includes(e.key)) {e.preventDefault();navigate(e.key==='ArrowRight'?1:-1)}
+    }
+    window.addEventListener('keydown',handler)
+    return () => window.removeEventListener('keydown',handler)
+  },[visible,index])
+  useEffect(() => {rail.current?.querySelector('[aria-current="true"]')?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'})},[selected,search])
+  async function exportZip() {
+    if (!visible.length || busy || lock.current) return
+    setExporting(true);setError('')
+    try {const zip = new JSZip();visible.forEach(f=>zip.file(f.name,f.blob));save(await zip.generateAsync({type:'blob',compression:'STORE'}),'vid-frame.zip')}
+    catch(e){setError(e.message)}finally{setExporting(false)}
+  }
+  const viewerImage = active && <img className="large" src={active.url} alt={'Screenshot at '+active.label}
+    onTouchStart={e=>{touch.current=e.changedTouches[0].clientX}}
+    onTouchEnd={e=>{const delta=e.changedTouches[0].clientX-touch.current;if(Math.abs(delta)>35)navigate(delta<0?1:-1)}}/>
+  const viewerControls = active && <div className="viewer-controls">
+    <IconButton name="left" label="Previous frame" onClick={()=>navigate(-1)} disabled={index<=0}/>
+    <span>{active.label} · {Math.max(0,index)+1}/{visible.length}</span>
+    <IconButton name="right" label="Next frame" onClick={()=>navigate(1)} disabled={index>=visible.length-1}/>
+    <IconButton name="download" label="Download frame" onClick={()=>save(active.blob,active.name)}/>
+  </div>
+  return <div className="app" onDragOver={e=>{e.preventDefault();if(!busy)setDragging(true)}} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setDragging(false)}} onDrop={e=>{e.preventDefault();setDragging(false);if(busy)return;const file=e.dataTransfer.files[0];if(file)localFile(file);else {const url=e.dataTransfer.getData('text/uri-list')||e.dataTransfer.getData('text/plain');if(url)importLink(url)}}}>
+    <header><span className="brand"><Icon name="film"/>vid-frame</span><span>Local processing · X link imports via server</span></header>
+    <input ref={input} type="file" accept="video/*,.mov,.mp4,.webm" hidden onChange={e=>{localFile(e.target.files[0]);e.target.value=''}}/>
+    <video ref={video} key={source?.url||'empty'} src={source?.url} preload="auto" muted playsInline hidden
+      onLoadedMetadata={e=>{const v=e.currentTarget;setMeta({duration:v.duration,width:v.videoWidth,height:v.videoHeight});setStart(0);setEnd(v.duration)}}
+      onLoadedData={()=>{setReady(true);if(auto.current){auto.current=false;extract(true)}}}
+      onError={()=>{setReady(false);auto.current=false;setError('This video format could not be decoded.')}}/>
+    <main className="stage">
+      {progress ? <div className="progress-box"><div className="progress"><i style={{width:100*progress.done/progress.total+'%'}}/></div><p>Extracting {progress.done} / {progress.total}</p></div>
+      : importing ? <p>Importing video…</p>
+      : active ? <><button className="image-button" onClick={()=>setExpanded(true)} title="Expand screenshot">{viewerImage}</button>{viewerControls}</>
+      : <><button className={'drop '+(dragging?'dragging':'')} onClick={()=>input.current?.click()} disabled={busy}><span className="drop-icon"><Icon name="upload"/></span><strong>{source?source.name:'Drop your video here'}</strong><span>{meta?stamp(meta.duration)+' · '+meta.width+' × '+meta.height:'or click to browse files'}</span></button>
+      <button className="link-toggle" onClick={()=>setShowLink(v=>!v)}><Icon name="link"/>Import from link</button></>}
+      {showLink && !busy && <form className="link-form" onSubmit={e=>{e.preventDefault();importLink()}}><input autoFocus type="url" required placeholder="Paste X post or direct video URL" aria-label="Video URL" value={link} onChange={e=>setLink(e.target.value)}/><button type="submit">Import</button></form>}
+      {error && <p role="alert" className="error">{error}</p>}
+    </main>
+    <div className="dock-wrap">
+      {frames.length>0 && <section className="rail"><div className="rail-head"><input aria-label="Search timestamps" placeholder="Search timestamp" value={search} onChange={e=>{setSearch(e.target.value);setSelected(null)}}/><span>{visible.length} frames</span><IconButton name="left" label="Scroll thumbnails left" onClick={()=>rail.current?.scrollBy({left:-320,behavior:'smooth'})}/><IconButton name="right" label="Scroll thumbnails right" onClick={()=>rail.current?.scrollBy({left:320,behavior:'smooth'})}/><button disabled={busy||!visible.length} onClick={exportZip}>{exporting?'Exporting…':'Export ZIP'}</button></div>
+        <div className="strip" ref={rail}>{visible.map(f=><button key={f.id} className="thumb" aria-current={active?.id===f.id} onClick={()=>setSelected(f.id)}><img src={f.url} alt={f.label} loading="lazy"/><span>{f.label}</span></button>)}</div></section>}
+      {showSettings && <div className="settings"><label>Start (s)<input type="number" min="0" step=".1" value={start} onChange={e=>setStart(e.target.value)} disabled={busy}/></label><label>End (s)<input type="number" min="0" step=".1" value={end} onChange={e=>setEnd(e.target.value)} disabled={busy}/></label><label>FPS<input type="number" min="1" max="120" value={fps} onChange={e=>setFps(e.target.value)} disabled={busy}/></label><label>Every N frames<input type="number" min="1" value={nth} onChange={e=>setNth(e.target.value)} disabled={busy}/></label></div>}
+      <div className="dock">
+        <IconButton name="upload" label="Upload video" onClick={()=>input.current?.click()} disabled={busy}/>
+        <IconButton name="link" label="Import from link" onClick={()=>setShowLink(v=>!v)} disabled={busy}/><i/>
+        <select aria-label="Extraction interval" value={mode} onChange={e=>setMode(e.target.value)} disabled={busy}>{['0.1','0.25','0.5','1','2','5'].map(n=><option key={n} value={n}>Every {n}s</option>)}<option value="frame">Frame step</option></select>
+        <i/><select aria-label="Image format" value={format} onChange={e=>setFormat(e.target.value)} disabled={busy}><option value="image/png">PNG</option><option value="image/jpeg">JPEG</option><option value="image/webp">WebP</option></select>
+        <i/><IconButton name="settings" label="Time range and frame settings" onClick={()=>setShowSettings(v=>!v)}/>
+        <button className="extract" onClick={()=>extract()} disabled={!ready||busy}><Icon name="extract"/>Extract</button>
+      </div>
+    </div>
+    {expanded && active && <div className="overlay" role="dialog" aria-modal="true" aria-label="Screenshot viewer" onClick={()=>setExpanded(false)}><div className="overlay-inner" onClick={e=>e.stopPropagation()}><IconButton name="close" label="Close viewer" className="close" onClick={()=>setExpanded(false)}/>{viewerImage}{viewerControls}</div></div>}
+  </div>
+}
