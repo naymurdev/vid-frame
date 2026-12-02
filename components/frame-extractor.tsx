@@ -9,10 +9,10 @@ type VideoMeta = { duration: number; width: number; height: number }
 type Progress = { done: number; total: number }
 const message = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong.'
 import JSZip from 'jszip'
+import { classifyVideoLink } from '../lib/video-links'
 
 const MAX_FRAMES = 1500
 const MAX_BYTES = 200 * 1024 * 1024
-const X_HOSTS = new Set(['x.com','www.x.com','twitter.com','www.twitter.com','mobile.twitter.com'])
 function stamp(t: number) {
   const ms = Math.max(0, Math.round(t * 1000))
   return [Math.floor(ms / 60000), Math.floor(ms % 60000 / 1000)].map(n => String(n).padStart(2,'0')).join(':') + '.' + String(ms % 1000).padStart(3,'0')
@@ -63,6 +63,8 @@ export default function App() {
   const [showSettings,setShowSettings] = useState(false)
   const [showLink,setShowLink] = useState(false)
   const [link,setLink] = useState('')
+  const [fallback,setFallback] = useState<{url:string;filename:string} | null>(null)
+  const [permission,setPermission] = useState(false)
   const [importing,setImporting] = useState(false)
   const [progress,setProgress] = useState<Progress | null>(null)
   const [frames,setFrames] = useState<Frame[]>([])
@@ -93,43 +95,55 @@ export default function App() {
     clearFrames()
     if (ownedSource.current) URL.revokeObjectURL(ownedSource.current)
     const url = URL.createObjectURL(file); ownedSource.current = url
-    auto.current = automatic; setReady(false); setMeta(null); setError('')
+    auto.current = automatic; setReady(false); setMeta(null); setError(''); setFallback(null)
     setSource({url,name:file.name})
   }
   function localFile(file?: File) { if (!file || busy || lock.current) return; try {load(file)} catch(e){setError(message(e))} }
   async function importLink(raw = link) {
     if (busy || lock.current) return
-    lock.current = true; setImporting(true); setError('')
+    setLink(raw)
+    setFallback(null);setError('')
+    let sourceLink: ReturnType<typeof classifyVideoLink>
+    try {sourceLink=classifyVideoLink(raw)} catch(e){setError(message(e));setShowLink(true);return}
+    const social = sourceLink.platform !== 'direct'
+    if(social && !permission){setShowLink(true);setError('Confirm that you have permission to use this video, then import.');return}
+    lock.current = true; setImporting(true)
+    let resolved: {url:string;filename:string} | null = null
     try {
-      const url = new URL(raw.trim())
-      if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Paste a public HTTPS video URL.')
-      const social = X_HOSTS.has(url.hostname)
-      const response = await fetch(social ? '/api/import' : url.href, social ? {
-        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url:url.href})
-      } : {credentials:'omit', referrerPolicy:'no-referrer'})
-      if (!response.ok) {
-        let errorMessage = 'Video import failed (' + response.status + ').'
-        if (social) { try { errorMessage = (await response.json()).error || errorMessage } catch {} }
-        throw new Error(errorMessage)
+      if(social){
+        const result=await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:sourceLink.url,permission:true}),signal:AbortSignal.timeout(25000)})
+        const data: {error?:string;url?:string;filename?:string} = await result.json()
+        if(!result.ok || typeof data.url !== 'string')throw new Error(data.error || 'Video link could not be resolved.')
+        resolved={url:data.url,filename:typeof data.filename==='string'?data.filename:'video.mp4'}
+      } else {
+        resolved={url:sourceLink.url,filename:new URL(sourceLink.url).pathname.split('/').pop() || 'video.mp4'}
       }
-      const type = (response.headers.get('content-type') || '').split(';')[0]
-      if (!type.startsWith('video/')) throw new Error('The link did not return a video file. Use a direct video URL or public X post.')
-      if (Number(response.headers.get('content-length')) > MAX_BYTES) throw new Error('Video exceeds 200 MB.')
-      if (!response.body) throw new Error('Empty video response.')
-      const reader = response.body.getReader(), chunks: Uint8Array<ArrayBuffer>[] = []; let size = 0
-      try {
-        while (true) {
-          const {done,value} = await reader.read()
-          if (done) break
-          size += value.byteLength
-          if (size > MAX_BYTES) throw new Error('Video exceeds 200 MB.')
+      const response=await fetch(resolved.url,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(120000)})
+      if(!response.ok)throw new Error('The video host returned HTTP '+response.status+'.')
+      const type=(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
+      const binary=type==='application/octet-stream' || type==='binary/octet-stream' || type===''
+      if(!type.startsWith('video/') && !(binary && /\.(mp4|webm|mov|m4v|ogv)$/i.test(resolved.filename)))throw new Error('The resolved link did not return a supported video file.')
+      if(Number(response.headers.get('content-length'))>MAX_BYTES)throw new Error('Video exceeds 200 MB.')
+      if(!response.body)throw new Error('Empty video response.')
+      const reader=response.body.getReader(),chunks:Uint8Array<ArrayBuffer>[]=[];let size=0
+      try{
+        while(true){
+          const {done,value}=await reader.read()
+          if(done)break
+          size+=value.byteLength
+          if(size>MAX_BYTES)throw new Error('Video exceeds 200 MB.')
           chunks.push(new Uint8Array(value))
         }
-      } finally { await reader.cancel().catch(() => {}) }
-      load(new File(chunks, social ? 'x-video.mp4' : url.pathname.split('/').pop() || 'video.mp4', {type}),true)
-      setShowLink(false)
-    } catch(e) { setError(e instanceof TypeError ? 'Unable to fetch video. Direct hosts must allow CORS; X imports require the local backend.' : message(e)) }
-    finally { lock.current = false; setImporting(false) }
+      }finally{await reader.cancel().catch(()=>{})}
+      if(!size)throw new Error('The video is empty.')
+      const mime=type.startsWith('video/')?type:/\.webm$/i.test(resolved.filename)?'video/webm':/\.mov$/i.test(resolved.filename)?'video/quicktime':/\.ogv$/i.test(resolved.filename)?'video/ogg':'video/mp4'
+      load(new File(chunks,resolved.filename,{type:mime}),true)
+      setShowLink(false);setPermission(false)
+    }catch(e){
+      if(e instanceof TypeError && resolved){setFallback(resolved);setError('The video host blocked browser access (CORS or network error). Open the resolved video, save it, then upload the file.')}
+      else{setError(message(e));if(resolved && social)setFallback(resolved)}
+      setShowLink(true)
+    }finally{lock.current=false;setImporting(false)}
   }
   async function extract(full = false) {
     const v = video.current
@@ -191,7 +205,7 @@ export default function App() {
     <IconButton name="download" label="Download frame" onClick={()=>save(active.blob,active.name)}/>
   </div>
   return <div className="app" onDragOver={e=>{e.preventDefault();if(!busy)setDragging(true)}} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))setDragging(false)}} onDrop={e=>{e.preventDefault();setDragging(false);if(busy)return;const file=e.dataTransfer.files[0];if(file)localFile(file);else {const url=e.dataTransfer.getData('text/uri-list')||e.dataTransfer.getData('text/plain');if(url)importLink(url)}}}>
-    <header><h1 className="brand"><Icon name="film"/>vid-frame <span className="sr-only">– Video Frame Extractor</span></h1><span>Local processing · X link imports via server</span></header>
+    <header><h1 className="brand"><Icon name="film"/>vid-frame <span className="sr-only">– Video Frame Extractor</span></h1><span>Local processing · Video link import</span></header>
     <input ref={input} type="file" accept="video/*,.mov,.mp4,.webm" hidden onChange={e=>{localFile(e.currentTarget.files?.[0]);e.currentTarget.value=''}}/>
     <video ref={video} key={source?.url||'empty'} src={source?.url} preload="auto" muted playsInline hidden
       onLoadedMetadata={e=>{const v=e.currentTarget;setMeta({duration:v.duration,width:v.videoWidth,height:v.videoHeight});setStart(0);setEnd(v.duration)}}
@@ -203,7 +217,9 @@ export default function App() {
       : active ? <><button className="image-button" onClick={()=>setExpanded(true)} title="Expand screenshot">{viewerImage}</button>{viewerControls}</>
       : <><button className={'drop '+(dragging?'dragging':'')} onClick={()=>input.current?.click()} disabled={busy}><span className="drop-icon"><Icon name="upload"/></span><strong>{source?source.name:'Drop your video here'}</strong><span>{meta?stamp(meta.duration)+' · '+meta.width+' × '+meta.height:'or click to browse files'}</span></button>
       <button className="link-toggle" onClick={()=>setShowLink(v=>!v)}><Icon name="link"/>Import from link</button></>}
-      {showLink && !busy && <form className="link-form" onSubmit={e=>{e.preventDefault();importLink()}}><input autoFocus type="url" required placeholder="Paste X post or direct video URL" aria-label="Video URL" value={link} onChange={e=>setLink(e.target.value)}/><button type="submit">Import</button></form>}
+      {showLink && !busy && <form className="link-form" onSubmit={e=>{e.preventDefault();importLink()}}><input autoFocus type="url" required placeholder="Paste X, YouTube, Facebook or video URL" aria-label="Video URL" value={link} onChange={e=>{setLink(e.target.value);setFallback(null);setError('')}}/><button type="submit">Import</button></form>}
+      {showLink && !busy && <label className="permission-note"><input type="checkbox" checked={permission} onChange={e=>setPermission(e.target.checked)}/> I have permission to use this video.</label>}
+      {fallback && !busy && <div className="import-fallback"><a href={fallback.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Open / save video</a><button onClick={()=>input.current?.click()}>Upload saved file</button></div>}
       {error && <p role="alert" className="error">{error}</p>}
     </main>
     <div className="dock-wrap">
