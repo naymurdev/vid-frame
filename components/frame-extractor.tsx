@@ -1,22 +1,31 @@
+'use client'
+
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { ButtonHTMLAttributes } from 'react'
+
+type Frame = { id: number; label: string; blob: Blob; url: string; name: string }
+type Source = { url: string; name: string }
+type VideoMeta = { duration: number; width: number; height: number }
+type Progress = { done: number; total: number }
+const message = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong.'
 import JSZip from 'jszip'
 
 const MAX_FRAMES = 1500
 const MAX_BYTES = 200 * 1024 * 1024
 const X_HOSTS = new Set(['x.com','www.x.com','twitter.com','www.twitter.com','mobile.twitter.com'])
-function stamp(t) {
+function stamp(t: number) {
   const ms = Math.max(0, Math.round(t * 1000))
   return [Math.floor(ms / 60000), Math.floor(ms % 60000 / 1000)].map(n => String(n).padStart(2,'0')).join(':') + '.' + String(ms % 1000).padStart(3,'0')
 }
-function extension(blob) { return blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/webp' ? 'webp' : 'png' }
-function save(blob, name) {
+function extension(blob: Blob) { return blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/webp' ? 'webp' : 'png' }
+function save(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url; a.download = name
   document.body.append(a); a.click(); a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 3000)
 }
-function seek(video, time) {
+function seek(video: HTMLVideoElement, time: number): Promise<void> {
   const target = Math.max(0, Math.min(video.duration - .001, time))
   if (Math.abs(video.currentTime - target) < .0001 && video.readyState >= 2 && !video.seeking) return Promise.resolve()
   return new Promise((resolve,reject) => {
@@ -38,37 +47,38 @@ const paths = {
   close:'m6 6 12 12M18 6 6 18',
   film:'M4 3h16v18H4zM8 3v18M16 3v18M4 8h4m-4 8h4m8-8h4m-4 8h4'
 }
-function Icon({name}) { return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg> }
-function IconButton({name,label,...props}) { return <button title={label} aria-label={label} {...props}><Icon name={name}/></button> }
+function Icon({name}: {name: keyof typeof paths}) { return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg> }
+function IconButton({name,label,...props}: ButtonHTMLAttributes<HTMLButtonElement> & {name: keyof typeof paths; label: string}) { return <button title={label} aria-label={label} {...props}><Icon name={name}/></button> }
 
 export default function App() {
-  const [source,setSource] = useState(null)
-  const [meta,setMeta] = useState(null)
+  const [source,setSource] = useState<Source | null>(null)
+  const [meta,setMeta] = useState<VideoMeta | null>(null)
   const [ready,setReady] = useState(false)
   const [mode,setMode] = useState('0.5')
-  const [fps,setFps] = useState(30)
-  const [nth,setNth] = useState(1)
-  const [start,setStart] = useState(0)
-  const [end,setEnd] = useState(0)
+  const [fps,setFps] = useState<number | string>(30)
+  const [nth,setNth] = useState<number | string>(1)
+  const [start,setStart] = useState<number | string>(0)
+  const [end,setEnd] = useState<number | string>(0)
   const [format,setFormat] = useState('image/png')
   const [showSettings,setShowSettings] = useState(false)
   const [showLink,setShowLink] = useState(false)
   const [link,setLink] = useState('')
   const [importing,setImporting] = useState(false)
-  const [progress,setProgress] = useState(null)
-  const [frames,setFrames] = useState([])
+  const [progress,setProgress] = useState<Progress | null>(null)
+  const [frames,setFrames] = useState<Frame[]>([])
   const [search,setSearch] = useState('')
-  const [selected,setSelected] = useState(null)
+  const [selected,setSelected] = useState<number | null>(null)
   const [expanded,setExpanded] = useState(false)
   const [exporting,setExporting] = useState(false)
   const [error,setError] = useState('')
   const [dragging,setDragging] = useState(false)
-  const input = useRef(null), video = useRef(null), rail = useRef(null)
-  const auto = useRef(false), lock = useRef(false), touch = useRef(null)
-  const ownedSource = useRef(null), ownedFrames = useRef([])
+  const input = useRef<HTMLInputElement>(null), video = useRef<HTMLVideoElement>(null), rail = useRef<HTMLDivElement>(null)
+  const auto = useRef(false), lock = useRef(false), touch = useRef(0)
+  const ownedSource = useRef<string | null>(null), ownedFrames = useRef<Frame[]>([])
   const busy = importing || !!progress || exporting
   const visible = useMemo(() => frames.filter(f => f.label.includes(search.trim())),[frames,search])
-  const index = visible.findIndex(f => f.id === selected)
+  const foundIndex = visible.findIndex(f => f.id === selected)
+  const index = foundIndex < 0 && visible.length ? 0 : foundIndex
   const active = visible[index] || visible[0]
   function clearFrames() {
     ownedFrames.current.forEach(f => URL.revokeObjectURL(f.url))
@@ -78,7 +88,7 @@ export default function App() {
     if (ownedSource.current) URL.revokeObjectURL(ownedSource.current)
     ownedFrames.current.forEach(f => URL.revokeObjectURL(f.url))
   }, [])
-  function load(file, automatic = false) {
+  function load(file: File, automatic = false) {
     if (!file || (!file.type.startsWith('video/') && !/\.(mp4|mov|webm|m4v|ogv)$/i.test(file.name))) throw new Error('Choose a supported video file.')
     clearFrames()
     if (ownedSource.current) URL.revokeObjectURL(ownedSource.current)
@@ -86,7 +96,7 @@ export default function App() {
     auto.current = automatic; setReady(false); setMeta(null); setError('')
     setSource({url,name:file.name})
   }
-  function localFile(file) { if (!file || busy || lock.current) return; try {load(file)} catch(e){setError(e.message)} }
+  function localFile(file?: File) { if (!file || busy || lock.current) return; try {load(file)} catch(e){setError(message(e))} }
   async function importLink(raw = link) {
     if (busy || lock.current) return
     lock.current = true; setImporting(true); setError('')
@@ -98,27 +108,27 @@ export default function App() {
         method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url:url.href})
       } : {credentials:'omit', referrerPolicy:'no-referrer'})
       if (!response.ok) {
-        let message = 'Video import failed (' + response.status + ').'
-        if (social) { try { message = (await response.json()).error || message } catch {} }
-        throw new Error(message)
+        let errorMessage = 'Video import failed (' + response.status + ').'
+        if (social) { try { errorMessage = (await response.json()).error || errorMessage } catch {} }
+        throw new Error(errorMessage)
       }
       const type = (response.headers.get('content-type') || '').split(';')[0]
       if (!type.startsWith('video/')) throw new Error('The link did not return a video file. Use a direct video URL or public X post.')
       if (Number(response.headers.get('content-length')) > MAX_BYTES) throw new Error('Video exceeds 200 MB.')
       if (!response.body) throw new Error('Empty video response.')
-      const reader = response.body.getReader(), chunks = []; let size = 0
+      const reader = response.body.getReader(), chunks: Uint8Array<ArrayBuffer>[] = []; let size = 0
       try {
         while (true) {
           const {done,value} = await reader.read()
           if (done) break
           size += value.byteLength
           if (size > MAX_BYTES) throw new Error('Video exceeds 200 MB.')
-          chunks.push(value)
+          chunks.push(new Uint8Array(value))
         }
       } finally { await reader.cancel().catch(() => {}) }
       load(new File(chunks, social ? 'x-video.mp4' : url.pathname.split('/').pop() || 'video.mp4', {type}),true)
       setShowLink(false)
-    } catch(e) { setError(e instanceof TypeError ? 'Unable to fetch video. Direct hosts must allow CORS; X imports require the local backend.' : e.message) }
+    } catch(e) { setError(e instanceof TypeError ? 'Unable to fetch video. Direct hosts must allow CORS; X imports require the local backend.' : message(e)) }
     finally { lock.current = false; setImporting(false) }
   }
   async function extract(full = false) {
@@ -134,30 +144,30 @@ export default function App() {
     setProgress({done:0,total})
     const canvas = document.createElement('canvas'); canvas.width = v.videoWidth; canvas.height = v.videoHeight
     const ctx = canvas.getContext('2d')
-    const result = []
+    const result: Frame[] = []
     try {
       if (!ctx) throw new Error('Canvas is unavailable.')
       for (let i=0;i<total;i++) {
         const time = Math.min(v.duration-.001,from+i*step)
         await seek(v,time)
         ctx.drawImage(v,0,0)
-        const blob = await new Promise(resolve => canvas.toBlob(resolve,format,.95))
+        const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve,format,.95))
         if (!blob) throw new Error('Could not encode frame.')
         const label = stamp(time)
         result.push({id:i,label,blob,url:URL.createObjectURL(blob),name:'frame-'+label.replace(/[:.]/g,'-')+'.'+extension(blob)})
         setProgress({done:i+1,total})
       }
-    } catch(e) {setError(e.message)}
+    } catch(e) {setError(message(e))}
     finally {ownedFrames.current=result;setFrames(result);setSelected(result[0]?.id ?? null);setProgress(null);lock.current=false}
   }
-  function navigate(delta) {
+  function navigate(delta: number) {
     if (!visible.length) return
     const target = Math.max(0,Math.min(visible.length-1,(index<0?0:index)+delta))
     setSelected(visible[target].id)
   }
   useEffect(() => {
-    const handler = e => {
-      if (['INPUT','SELECT','TEXTAREA','BUTTON'].includes(e.target.tagName)) return
+    const handler = (e: KeyboardEvent) => {
+      if (['INPUT','SELECT','TEXTAREA','BUTTON'].includes(e.target instanceof HTMLElement ? e.target.tagName : '')) return
       if (e.key === 'Escape') setExpanded(false)
       if (visible.length && ['ArrowLeft','ArrowRight'].includes(e.key)) {e.preventDefault();navigate(e.key==='ArrowRight'?1:-1)}
     }
@@ -169,7 +179,7 @@ export default function App() {
     if (!visible.length || busy || lock.current) return
     setExporting(true);setError('')
     try {const zip = new JSZip();visible.forEach(f=>zip.file(f.name,f.blob));save(await zip.generateAsync({type:'blob',compression:'STORE'}),'vid-frame.zip')}
-    catch(e){setError(e.message)}finally{setExporting(false)}
+    catch(e){setError(message(e))}finally{setExporting(false)}
   }
   const viewerImage = active && <img className="large" src={active.url} alt={'Screenshot at '+active.label}
     onTouchStart={e=>{touch.current=e.changedTouches[0].clientX}}
@@ -180,8 +190,8 @@ export default function App() {
     <IconButton name="right" label="Next frame" onClick={()=>navigate(1)} disabled={index>=visible.length-1}/>
     <IconButton name="download" label="Download frame" onClick={()=>save(active.blob,active.name)}/>
   </div>
-  return <div className="app" onDragOver={e=>{e.preventDefault();if(!busy)setDragging(true)}} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setDragging(false)}} onDrop={e=>{e.preventDefault();setDragging(false);if(busy)return;const file=e.dataTransfer.files[0];if(file)localFile(file);else {const url=e.dataTransfer.getData('text/uri-list')||e.dataTransfer.getData('text/plain');if(url)importLink(url)}}}>
-    <header><span className="brand"><Icon name="film"/>vid-frame</span><span>Local processing · X link imports via server</span></header>
+  return <div className="app" onDragOver={e=>{e.preventDefault();if(!busy)setDragging(true)}} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))setDragging(false)}} onDrop={e=>{e.preventDefault();setDragging(false);if(busy)return;const file=e.dataTransfer.files[0];if(file)localFile(file);else {const url=e.dataTransfer.getData('text/uri-list')||e.dataTransfer.getData('text/plain');if(url)importLink(url)}}}>
+    <header><h1 className="brand"><Icon name="film"/>vid-frame <span className="sr-only">– Video Frame Extractor</span></h1><span>Local processing · X link imports via server</span></header>
     <input ref={input} type="file" accept="video/*,.mov,.mp4,.webm" hidden onChange={e=>{localFile(e.target.files[0]);e.target.value=''}}/>
     <video ref={video} key={source?.url||'empty'} src={source?.url} preload="auto" muted playsInline hidden
       onLoadedMetadata={e=>{const v=e.currentTarget;setMeta({duration:v.duration,width:v.videoWidth,height:v.videoHeight});setStart(0);setEnd(v.duration)}}
