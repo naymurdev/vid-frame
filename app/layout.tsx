@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import type { ReactNode } from 'react'
 import { siteName, siteTitle, siteDescription, siteUrl } from '../lib/site'
+import '@fontsource-variable/inter'
 import './globals.css'
 
 const origin = siteUrl()
