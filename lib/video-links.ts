@@ -27,7 +27,7 @@ export function classifyVideoLink(raw:unknown):VideoLink {
     const id=u.searchParams.get('v')||u.pathname.match(/\/(?:videos|reel|reels)\/(\d+)\/?$/)?.[1]
     const shared=/^\/share\/(?:v|r)\/[A-Za-z0-9_-]+\/?$/.test(u.pathname)
     if(!(id&&/^\d{1,30}$/.test(id))&&!shared&&!(short&&/^\/[A-Za-z0-9_-]+\/?$/.test(u.pathname)))throw new Error('Paste a Facebook video, Reel or video share link.')
-    if(id&&/^\d{1,30}$/.test(id))return {platform:'facebook',url:'https://www.facebook.com/watch/?v='+id,id}
+    if(id&&/^\d{1,30}$/.test(id))return {platform:'facebook',url:u.pathname.includes('/reel/')?'https://www.facebook.com/reel/'+id:'https://www.facebook.com/watch/?v='+id,id}
     return {platform:'facebook',url:'https://'+u.hostname+u.pathname}
   }
   u.hash=''
@@ -39,15 +39,6 @@ function output(raw:unknown,filename:unknown):ResolvedVideo {
   const url=httpsUrl(raw)
   const name=typeof filename==='string'?filename.split(/[\\/]/).pop()?.replace(/[\x00-\x1f\x7f]/g,'').slice(0,180):undefined
   return {url:url.href,filename:name&&/\.(mp4|webm|mov|m4v|ogv)$/i.test(name)?name:'video.mp4'}
-}
-export function parseCobalt(value:unknown):ResolvedVideo{
-  const data=record(value)
-  if(data.status==='redirect'||data.status==='tunnel')return output(data.url,data.filename)
-  if(data.status==='picker'&&Array.isArray(data.picker)){
-    const video=data.picker.map(record).find(item=>item.type==='video')
-    if(video)return output(video.url,'video.mp4')
-  }
-  throw new Error('The provider did not return a playable single video. The post may be unavailable or require a different format.')
 }
 export function parseX(value:unknown):ResolvedVideo{
   const includes=record(record(value).includes)
