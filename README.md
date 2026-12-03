@@ -1,28 +1,19 @@
 # vid-frame
 
-A Next.js App Router + strict TypeScript tool for extracting screenshots from local videos and supported video links.
+Next.js App Router + strict TypeScript. Deploy frontend and API route together on Netlify; no separate Cobalt instance, yt-dlp, FFmpeg, or video storage.
 
 ## Development
 
-Use Node.js 22+.
+Node.js 22+. Run npm install, npm run dev. Local files and direct HTTPS video URLs (CORS permitting) work without credentials. The import route attempts to resolve direct video links from publicly accessible page metadata for X, Facebook and YouTube. It does not bypass login, DRM, challenges, or signature restrictions. This is best-effort, not a full replacement for Cobalt. X API access is optional via X_BEARER_TOKEN for posts that expose media through the official API. YouTube's official API does not support arbitrary video downloads; use only authorized media and observe platform terms. If direct URLs are unavailable or browser CORS prevents extraction, upload a video obtained through an authorized download instead.
 
-```sh
-npm install
-npm run dev
-```
+## Netlify
 
-Open http://localhost:3000. All local video extraction runs in the browser. Direct HTTPS video links require CORS permission from their host.
+Import this repository into Netlify. Build command npm run build; Next.js integration detects the application. Set SITE_URL=https://vidframe.ui-layouts.com for production metadata. Optional X_BEARER_TOKEN stays server-side. No COBALT_API_URL or COBALT_API_KEY is required. Configure abuse prevention and quotas before exposing any credential-backed public API.
 
-To enable public X/Twitter post imports locally, install yt-dlp on PATH and copy .env.example to .env.local, then set ENABLE_X_IMPORT=true. Restart Next.js. The Node.js route handles downloads; private posts, login bypass and DRM bypass are not supported. The route is disabled by default; before enabling it publicly, add authentication, request quotas, isolated workers, network egress restrictions and hosting-specific resource limits. The per-process concurrency guard is not a distributed rate limit. Only import media you have permission to use.
+The API returns JSON, not video bytes. Video files are fetched by the browser, up to 200 MB, and frames are extracted locally with a 1,500 frame limit. Platform availability and media CORS are not guaranteed.
 
-## SEO and deployment
+## Checks
 
-Set SITE_URL to the final HTTPS origin at build time. Without it, the app deliberately emits noindex and blocks crawlers; canonical, sitemap entries and social image URLs are not fabricated. The page includes server-rendered metadata, a descriptive H1, explanatory content below the compact tool, a WebApplication JSON-LD record, a favicon, an Open Graph image, robots.txt and sitemap.xml.
+npm test; npm run typecheck; npm run build. Fixture tests cover the resolver parser and redirect allowlist, not live imports.
 
-```sh
-npm run typecheck
-npm run build
-npm start
-```
-
-Frame-step sampling is timestamp-based, not exact codec decoding. Each batch is limited to 1,500 frames; remote files are limited to 200 MB. X import needs a Node.js environment with yt-dlp, writable temporary storage and sufficient execution time; static export alone does not support it.
+Local file selection/drop automatically begins extraction using the configured interval and format. Reset clears the current session and cancels active imports or extraction; Extract remains available for re-extraction. The screenshot viewer adapts the shared layout animation pattern described at https://motion-primitives.com/docs/morphing-dialog using Motion and Base UI Dialog.

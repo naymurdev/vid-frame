@@ -20,3 +20,24 @@
 .composer-select-indicator svg{width:14px;height:14px}
 @media(prefers-reduced-motion:reduce){.composer-select-popup,.dock .extract{transition:none}}
 @media(max-width:580px){.dock .composer-select-trigger{gap:3px;min-height:32px}.composer-select-item{padding:9px}}
+
+/* Motion Primitives-inspired shared image layout transition. */
+.permission-note{font-size:12px;color:#777;display:flex;align-items:center;gap:6px;max-width:100%}.permission-note input{accent-color:#222}.import-fallback{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;font-size:12px}.import-fallback a,.import-fallback button{padding:8px 12px;border:1px solid #ddd;background:#fff;border-radius:8px;color:#222;text-decoration:none}
+.viewer-controls .download-action{background:#202020;color:#fff;border:1px solid #202020;padding:8px 12px;font-weight:500}
+.viewer-controls .download-action:not(:disabled):hover{background:#383838;color:#fff}
+.rail-head .export-action{background:#e9e9e9;border-color:#e1e1e1;color:#333;font-weight:500;padding:8px 11px}
+.rail-head .export-action:not(:disabled):hover{background:#dedede}
+.dock .reset-action{color:#ddd;gap:5px}
+.dock .reset-action:disabled{opacity:.4}
+.thumb img{object-fit:contain;background:#e9e9e9}
+.morph-backdrop{position:fixed;inset:0;z-index:40;background:#14141499;backdrop-filter:blur(12px);transition:opacity 240ms ease}
+.morph-backdrop[data-starting-style],.morph-backdrop[data-ending-style]{opacity:0}
+.morph-viewport{position:fixed;inset:0;z-index:41;display:grid;place-items:center;padding:16px;pointer-events:none}
+.morph-popup{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;pointer-events:auto;width:min(1150px,100%);height:min(90dvh,900px);padding:48px 18px 18px;background:#f7f7f7;border:1px solid #fff5;border-radius:20px;box-shadow:0 15px 70px #0003;outline:none;transition:background-color 240ms ease,box-shadow 240ms ease}
+.morph-popup[data-starting-style],.morph-popup[data-ending-style]{background-color:transparent;box-shadow:none;border-color:transparent}
+.morph-popup .large{min-height:0;max-height:calc(100% - 48px);max-width:100%;object-fit:contain;flex:1}
+.morph-popup .close{background:#fff;color:#222;z-index:1}
+.morph-popup .viewer-controls{transition:opacity 160ms ease}
+.morph-popup[data-starting-style] .viewer-controls,.morph-popup[data-ending-style] .viewer-controls{opacity:0}
+@media(prefers-reduced-motion:reduce){.morph-backdrop,.morph-popup,.morph-popup .viewer-controls{transition:none}}
+@media(max-width:580px){.morph-viewport{padding:8px}.morph-popup{padding:42px 10px 12px}.viewer-controls .download-action{padding:7px}.dock .reset-action{padding:7px 5px}}

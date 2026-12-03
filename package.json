@@ -1,6 +1,6 @@
 {
   "name": "vid-frame",
-  "version": "0.3.0",
+  "version": "0.6.0",
   "private": true,
   "engines": {
     "node": ">=22"
@@ -9,7 +9,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/video-links.test.ts"
   },
   "dependencies": {
     "next": "^16.4.2",
@@ -17,7 +18,8 @@
     "react-dom": "^19.2.0",
     "jszip": "^3.10.1",
     "@base-ui/react": "^1.9.0",
-    "@fontsource-variable/inter": "^5.3.0"
+    "@fontsource-variable/inter": "^5.3.0",
+    "motion": "^12.23.24"
   },
   "devDependencies": {
     "typescript": "^5.9.3",
