@@ -9,6 +9,7 @@ type VideoMeta = { duration: number; width: number; height: number }
 type Progress = { done: number; total: number }
 const message = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong.'
 import JSZip from 'jszip'
+import { ComposerSelect, intervalOptions, formatOptions } from './composer-select'
 
 const MAX_FRAMES = 1500
 const MAX_BYTES = 200 * 1024 * 1024
@@ -191,7 +192,7 @@ export default function App() {
     <IconButton name="download" label="Download frame" onClick={()=>save(active.blob,active.name)}/>
   </div>
   return <div className="app" onDragOver={e=>{e.preventDefault();if(!busy)setDragging(true)}} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))setDragging(false)}} onDrop={e=>{e.preventDefault();setDragging(false);if(busy)return;const file=e.dataTransfer.files[0];if(file)localFile(file);else {const url=e.dataTransfer.getData('text/uri-list')||e.dataTransfer.getData('text/plain');if(url)importLink(url)}}}>
-    <header><h1 className="brand"><Icon name="film"/>vid-frame <span className="sr-only">– Video Frame Extractor</span></h1><span>Local processing · X link imports via server</span></header>
+    <header className="app-header"><h1 className="brand"><Icon name="film"/>vid-frame <span className="sr-only">– Video Frame Extractor</span></h1></header>
     <input ref={input} type="file" accept="video/*,.mov,.mp4,.webm" hidden onChange={e=>{localFile(e.currentTarget.files?.[0]);e.currentTarget.value=''}}/>
     <video ref={video} key={source?.url||'empty'} src={source?.url} preload="auto" muted playsInline hidden
       onLoadedMetadata={e=>{const v=e.currentTarget;setMeta({duration:v.duration,width:v.videoWidth,height:v.videoHeight});setStart(0);setEnd(v.duration)}}
@@ -213,8 +214,8 @@ export default function App() {
       <div className="dock">
         <IconButton name="upload" label="Upload video" onClick={()=>input.current?.click()} disabled={busy}/>
         <IconButton name="link" label="Import from link" onClick={()=>setShowLink(v=>!v)} disabled={busy}/><i/>
-        <select aria-label="Extraction interval" value={mode} onChange={e=>setMode(e.target.value)} disabled={busy}>{['0.1','0.25','0.5','1','2','5'].map(n=><option key={n} value={n}>Every {n}s</option>)}<option value="frame">Frame step</option></select>
-        <i/><select aria-label="Image format" value={format} onChange={e=>setFormat(e.target.value)} disabled={busy}><option value="image/png">PNG</option><option value="image/jpeg">JPEG</option><option value="image/webp">WebP</option></select>
+        <ComposerSelect label="Extraction interval" value={mode} options={intervalOptions} onValueChange={setMode} disabled={busy}/>
+        <i/><ComposerSelect label="Image format" value={format} options={formatOptions} onValueChange={setFormat} disabled={busy}/>
         <i/><IconButton name="settings" label="Time range and frame settings" onClick={()=>setShowSettings(v=>!v)}/>
         <button className="extract" onClick={()=>extract()} disabled={!ready||busy}><Icon name="extract"/>Extract</button>
       </div>
