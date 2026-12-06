@@ -15,6 +15,7 @@ import JSZip from 'jszip'
 import { classifyVideoLink } from '../lib/video-links'
 
 const MAX_FRAMES = 1500
+const linkImportEnabled = process.env.NEXT_PUBLIC_ENABLE_LINK_IMPORT === 'true'
 const MAX_BYTES = 200 * 1024 * 1024
 function stamp(t: number) {
   const ms = Math.max(0, Math.round(t * 1000))
@@ -233,7 +234,7 @@ export default function App() {
     <IconButton name="right" label="Next frame" onClick={()=>navigate(1)} disabled={index>=visible.length-1}/>
     <button className="download-action" onClick={()=>save(active.blob,active.name)} aria-label="Download frame"><Icon name="download"/>Download</button>
   </div>
-  return <MotionConfig reducedMotion="user"><Dialog.Root open={expanded} onOpenChange={setExpanded}><div className="app" onDragOver={e=>{e.preventDefault();if(!busy)setDragging(true)}} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))setDragging(false)}} onDrop={e=>{e.preventDefault();setDragging(false);if(busy)return;const file=e.dataTransfer.files[0];if(file)localFile(file);else {const url=e.dataTransfer.getData('text/uri-list')||e.dataTransfer.getData('text/plain');if(url)importLink(url)}}}>
+  return <MotionConfig reducedMotion="user"><Dialog.Root open={expanded} onOpenChange={setExpanded}><div className="app" onDragOver={e=>{e.preventDefault();if(!busy)setDragging(true)}} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))setDragging(false)}} onDrop={e=>{e.preventDefault();setDragging(false);if(busy)return;const file=e.dataTransfer.files[0];if(file)localFile(file);else if(linkImportEnabled) {const url=e.dataTransfer.getData('text/uri-list')||e.dataTransfer.getData('text/plain');if(url)importLink(url)}}}>
     <header className="app-header"><h1 className="brand"><Icon name="film"/>vid-frame <span className="sr-only">– Video Frame Extractor</span></h1></header>
     <input ref={input} type="file" accept="video/*,.mov,.mp4,.webm" hidden onChange={e=>{localFile(e.currentTarget.files?.[0]);e.currentTarget.value=''}}/>
     <video ref={video} key={source?.url||'empty'} src={source?.url} preload="auto" muted playsInline hidden
@@ -245,10 +246,10 @@ export default function App() {
       : importing ? <p>Importing video…</p>
       : active ? <><Dialog.Trigger className="image-button" title="Expand screenshot" aria-label="Expand screenshot">{viewerImage}</Dialog.Trigger>{viewerControls}</>
       : <><button className={'drop '+(dragging?'dragging':'')} onClick={()=>input.current?.click()} disabled={busy}><span className="drop-icon"><Icon name="upload"/></span><strong>{source?source.name:'Drop your video here'}</strong><span>{meta?stamp(meta.duration)+' · '+meta.width+' × '+meta.height:'or click to browse files'}</span></button>
-      <button className="link-toggle" onClick={()=>setShowLink(v=>!v)}><Icon name="link"/>Import from link</button></>}
-      {showLink && !busy && <form className="link-form" onSubmit={e=>{e.preventDefault();importLink()}}><input autoFocus type="url" required placeholder="Paste X, YouTube, Facebook or video URL" aria-label="Video URL" value={link} onChange={e=>{setLink(e.target.value);setFallback(null);setError('')}}/><button type="submit">Import</button></form>}
-      {showLink && !busy && <label className="permission-note"><input type="checkbox" checked={permission} onChange={e=>setPermission(e.target.checked)}/> I have permission to use this video.</label>}
-      {fallback && !busy && <div className="import-fallback"><a href={fallback.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Open / save video</a><button onClick={()=>input.current?.click()}>Upload saved file</button></div>}
+      {linkImportEnabled && <button className="link-toggle" onClick={()=>setShowLink(v=>!v)}><Icon name="link"/>Import from link</button>}</>}
+      {linkImportEnabled && showLink && !busy && <form className="link-form" onSubmit={e=>{e.preventDefault();importLink()}}><input autoFocus type="url" required placeholder="Paste X, YouTube, Facebook or video URL" aria-label="Video URL" value={link} onChange={e=>{setLink(e.target.value);setFallback(null);setError('')}}/><button type="submit">Import</button></form>}
+      {linkImportEnabled && showLink && !busy && <label className="permission-note"><input type="checkbox" checked={permission} onChange={e=>setPermission(e.target.checked)}/> I have permission to use this video.</label>}
+      {linkImportEnabled && fallback && !busy && <div className="import-fallback"><a href={fallback.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Open / save video</a><button onClick={()=>input.current?.click()}>Upload saved file</button></div>}
       {error && <p role="alert" className="error">{error}</p>}
     </main>
     <div className="dock-wrap">
@@ -257,7 +258,7 @@ export default function App() {
       {showSettings && <div className="settings"><label>Start (s)<input type="number" min="0" step=".1" value={start} onChange={e=>setStart(e.target.value)} disabled={busy}/></label><label>End (s)<input type="number" min="0" step=".1" value={end} onChange={e=>setEnd(e.target.value)} disabled={busy}/></label><label>FPS<input type="number" min="1" max="120" value={fps} onChange={e=>setFps(e.target.value)} disabled={busy}/></label><label>Every N frames<input type="number" min="1" value={nth} onChange={e=>setNth(e.target.value)} disabled={busy}/></label></div>}
       <div className="dock">
         <IconButton name="upload" label="Upload video" onClick={()=>input.current?.click()} disabled={busy}/>
-        <IconButton name="link" label="Import from link" onClick={()=>setShowLink(v=>!v)} disabled={busy}/><i/>
+        {linkImportEnabled && <IconButton name="link" label="Import from link" onClick={()=>setShowLink(v=>!v)} disabled={busy}/>}<i/>
         <ComposerSelect label="Extraction interval" value={mode} options={intervalOptions} onValueChange={setMode} disabled={busy}/>
         <i/><ComposerSelect label="Image format" value={format} options={formatOptions} onValueChange={setFormat} disabled={busy}/>
         <i/><IconButton name="settings" label="Time range and frame settings" onClick={()=>setShowSettings(v=>!v)}/>
