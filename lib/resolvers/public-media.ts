@@ -1,6 +1,6 @@
-import type { Platform, ResolvedVideo } from '../video-links.ts'
+import type { ResolvedVideo } from '../video-links.ts'
 
-type Social = Exclude<Platform,'direct'>
+type Social = 'x' | 'facebook' | 'youtube'
 const record = (v:unknown):Record<string,unknown> => v && typeof v==='object' && !Array.isArray(v) ? v as Record<string,unknown> : {}
 const list = (v:unknown):unknown[] => Array.isArray(v)?v:[]
 const domain = (host:string,root:string) => host===root || host.endsWith('.'+root)

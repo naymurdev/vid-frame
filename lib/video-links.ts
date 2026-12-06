@@ -1,4 +1,4 @@
-export type Platform = 'x' | 'youtube' | 'facebook' | 'direct'
+export type Platform = 'x' | 'youtube' | 'facebook' | 'tiktok' | 'reddit' | 'bilibili' | 'direct'
 export type VideoLink = {platform:Platform;url:string;id?:string}
 const xHosts=new Set(['x.com','www.x.com','twitter.com','www.twitter.com','mobile.twitter.com'])
 const youtubeHosts=new Set(['youtube.com','www.youtube.com','m.youtube.com','music.youtube.com','youtu.be'])
@@ -29,6 +29,16 @@ export function classifyVideoLink(raw:unknown):VideoLink {
     if(!(id&&/^\d{1,30}$/.test(id))&&!shared&&!(short&&/^\/[A-Za-z0-9_-]+\/?$/.test(u.pathname)))throw new Error('Paste a Facebook video, Reel or video share link.')
     if(id&&/^\d{1,30}$/.test(id))return {platform:'facebook',url:u.pathname.includes('/reel/')?'https://www.facebook.com/reel/'+id:'https://www.facebook.com/watch/?v='+id,id}
     return {platform:'facebook',url:'https://'+u.hostname+u.pathname}
+  }
+  const postPatterns = {
+    tiktok: /^(?:(?:www\.)?tiktok\.com\/@[\w.-]+\/video\/\d+|(?:vm|vt)\.tiktok\.com\/[\w-]+)\/?$/i,
+    reddit: /^(?:www\.|old\.)?reddit\.com\/r\/[\w]+\/comments\/[\w]+(?:\/[\w-]+)?\/?$/i,
+    bilibili: /^(?:www\.|m\.)?bilibili\.com\/video\/(?:BV[\w]+|av\d+)\/?$/i,
+  } as const
+  for (const platform of ['tiktok', 'reddit', 'bilibili'] as const) {
+    if (postPatterns[platform].test(u.hostname + u.pathname)) {
+      return {platform, url: u.origin + u.pathname}
+    }
   }
   u.hash=''
   return {platform:'direct',url:u.href}

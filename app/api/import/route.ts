@@ -1,5 +1,6 @@
 import { classifyVideoLink, type VideoLink } from '../../../lib/video-links'
 import { resolveVideo } from '../../../lib/resolvers/server'
+import { queueMediaImport } from '../../../lib/resolvers/worker'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 const headers={'Cache-Control':'no-store'}
@@ -25,10 +26,13 @@ export async function POST(request:Request){
   if(inFlight>=4)return fail(429,'Too many imports. Try again shortly.')
   inFlight++
   try{
+    if(process.env.MEDIA_WORKER_URL){
+      return Response.json(await queueMediaImport(link.url),{status:202,headers})
+    }
     const result=await resolveVideo(link)
     return Response.json(result,{headers})
   }catch(e){
     const detail=e instanceof Error?e.message:'Video import failed.'
-    return fail(422,/^(X API could not resolve|No accessible MP4|The platform |The video page |The video page redirected|Expected a public|Too many platform|YouTube did not expose|X did not expose|Facebook did not expose)/.test(detail)?detail:'Unable to resolve this video. The platform may have blocked access; upload the original video instead.')
+    return fail(422,/^(X API could not resolve|No accessible MP4|The media worker |Media worker configuration |The platform |The video page |Expected a public|Too many platform|YouTube did not expose|X did not expose|Facebook did not expose)/.test(detail)?detail:'Unable to resolve this video. The platform may have blocked access; upload the original video instead.')
   }finally{inFlight--}
 }

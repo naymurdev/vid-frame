@@ -1,6 +1,6 @@
 # vid-frame
 
-Next.js App Router + strict TypeScript. Deploy frontend and API route together on Netlify; no separate Cobalt instance, yt-dlp, FFmpeg, or video storage.
+Next.js App Router + strict TypeScript. Deploy the frontend and import API route together on Netlify. An optional self-hosted media worker adds platform extraction with yt-dlp and FFmpeg.
 
 ## Development
 
@@ -10,7 +10,29 @@ Node.js 22+. Run npm install, npm run dev. Local files and direct HTTPS video UR
 
 Import this repository into Netlify. Build command npm run build; Next.js integration detects the application. Set SITE_URL=https://vidframe.ui-layouts.com for production metadata. Optional X_BEARER_TOKEN stays server-side. No COBALT_API_URL or COBALT_API_KEY is required. Configure abuse prevention and quotas before exposing any credential-backed public API.
 
-The API returns JSON, not video bytes. Video files are fetched by the browser, up to 200 MB, and frames are extracted locally with a 1,500 frame limit. Platform availability and media CORS are not guaranteed.
+The Netlify API returns JSON. Video files are fetched by the browser, up to 200 MB, and frames are extracted locally with a 1,500 frame limit. Platform availability and media CORS are not guaranteed.
+
+## Self-hosted media worker
+
+The worker accepts supported YouTube, X, Facebook, TikTok, Reddit, and Bilibili video links. It prepares a browser-compatible MP4 up to 1080p and temporarily serves the file to VidFrame. Success depends on media availability and the source accepting requests from the worker host. Local uploads and direct media URLs also work when the worker is disabled.
+
+Build the worker from the repository root.
+
+```sh
+docker build --load -f worker/Dockerfile -t vidframe-media-worker .
+docker run --init --rm -p 8080:8080 --env-file worker.env --tmpfs /tmp:rw,size=2g vidframe-media-worker
+```
+
+Set these variables in the worker's environment (or an untracked `worker.env` for local Docker).
+
+```dotenv
+MEDIA_WORKER_TOKEN=<random-secret-at-least-32-characters>
+VIDFRAME_ORIGIN=http://localhost:3000
+```
+
+For local Next.js development, set `MEDIA_WORKER_URL=http://localhost:8080` and `MEDIA_WORKER_TOKEN` in `.env.local`. For production, run one worker instance behind HTTPS with `VIDFRAME_ORIGIN=https://vidframe.ui-layouts.com`. Set `MEDIA_WORKER_URL` to its public HTTPS origin and set the matching token in Netlify. Keep the token server-side. Use bounded ephemeral storage and restrict worker network access to public internet destinations. Apply quotas or rate limits to the public Netlify import route for wider use.
+
+The API accepts an authenticated `POST /v1/extract` with JSON containing `url` and `permission: true`. It responds with HTTP 202 and a job ID. Poll `GET /v1/jobs/{id}` until the state is `ready` or `failed`. For a ready result, fetch `GET /v1/jobs/{id}/video`. Treat the job URL as private. Successful jobs expire after five minutes and are lost if the worker restarts. The worker accepts two simultaneous extractions and retains at most eight jobs. `GET /healthz` checks process availability.
 
 ## Checks
 

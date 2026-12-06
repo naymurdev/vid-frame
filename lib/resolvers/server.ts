@@ -4,6 +4,9 @@ import { allowedPage, parseFacebookPage, parseYouTubePage, parseXPage } from './
 const MAX_PAGE=5*1024*1024
 export async function resolvePublic(link:VideoLink):Promise<ResolvedVideo>{
   if(link.platform==='direct')throw new Error('Direct videos are imported in the browser.')
+  if(link.platform!=='x'&&link.platform!=='youtube'&&link.platform!=='facebook'){
+    throw new Error('The media worker is required for this platform.')
+  }
   const platform=link.platform
   const signal=AbortSignal.timeout(18000)
   let url=new URL(link.url)
