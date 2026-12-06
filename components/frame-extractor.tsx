@@ -13,6 +13,7 @@ type Progress = { done: number; total: number }
 const message = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong.'
 import JSZip from 'jszip'
 import { classifyVideoLink } from '../lib/video-links'
+import { waitForMediaImport } from '../lib/import-job'
 
 const MAX_FRAMES = 1500
 const linkImportEnabled = process.env.NEXT_PUBLIC_ENABLE_LINK_IMPORT === 'true'
@@ -132,9 +133,11 @@ export default function App() {
     try {
       if(social){
         const result=await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:sourceLink.url,permission:true}),signal:AbortSignal.any([controller.signal,AbortSignal.timeout(25000)])})
-        const data: {error?:string;url?:string;filename?:string} = await result.json()
-        if(!result.ok || typeof data.url !== 'string')throw new Error(data.error || 'Video link could not be resolved.')
-        resolved={url:data.url,filename:typeof data.filename==='string'?data.filename:'video.mp4'}
+        const data: {error?:string;url?:string;filename?:string;statusUrl?:string} = await result.json()
+        if(!result.ok)throw new Error(data.error || 'Video link could not be resolved.')
+        if(typeof data.statusUrl==='string')resolved=await waitForMediaImport(data.statusUrl,controller.signal)
+        else if(typeof data.url==='string')resolved={url:data.url,filename:typeof data.filename==='string'?data.filename:'video.mp4'}
+        else throw new Error('Video link could not be resolved.')
       } else {
         resolved={url:sourceLink.url,filename:new URL(sourceLink.url).pathname.split('/').pop() || 'video.mp4'}
       }

@@ -20,6 +20,17 @@ test('Reject malformed links and credentials',()=>{
 test('Lookalike domain is never treated as a social provider',()=>{
   assert.equal(classifyVideoLink('https://x.com.evil.example/user/status/1').platform,'direct')
 })
+test('worker platform links normalize without tracking parameters',()=>{
+  for(const [url, platform] of [
+    ['https://www.tiktok.com/@creator/video/123?x=1', 'tiktok'],
+    ['https://www.reddit.com/r/videos/comments/abc/title/?x=1', 'reddit'],
+    ['https://www.bilibili.com/video/BV1234?x=1', 'bilibili'],
+  ]){
+    assert.equal(classifyVideoLink(url).platform,platform)
+    assert.equal(classifyVideoLink(url).url,url.split('?')[0])
+  }
+  assert.equal(classifyVideoLink('https://vm.tiktok.com.evil.example/abc').platform,'direct')
+})
 test('X selects highest bitrate valid CDN MP4',()=>{
   const variants=[{content_type:'application/x-mpegURL',url:'https://video.twimg.com/a.m3u8',bit_rate:9999},{content_type:'video/mp4',url:'https://bad.example/a.mp4',bit_rate:5000},{content_type:'video/mp4',url:'https://video.twimg.com/low.mp4',bit_rate:100},{content_type:'video/mp4',url:'https://video.twimg.com/high.mp4',bit_rate:200}]
   assert.equal(parseX({includes:{media:[{type:'video',variants}]}}).url,'https://video.twimg.com/high.mp4')
