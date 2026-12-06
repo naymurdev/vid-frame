@@ -29,6 +29,52 @@ function save(blob: Blob, name: string) {
   document.body.append(a); a.click(); a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 3000)
 }
+async function clipboardPng(blob: Blob): Promise<Blob> {
+  if (blob.type === 'image/png') return blob
+  const image = await createImageBitmap(blob)
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = image.width
+    canvas.height = image.height
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('Canvas is unavailable.')
+    context.drawImage(image, 0, 0)
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(png => {
+        if (png) resolve(png)
+        else reject(new Error('Could not convert the frame to PNG.'))
+      }, 'image/png')
+    })
+  } finally {
+    image.close()
+  }
+}
+
+function CopyFrameButton({blob}: {blob: Blob}) {
+  const [status, setStatus] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle')
+  async function copy() {
+    setStatus('copying')
+    try {
+      if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+        throw new Error('Image clipboard is unavailable.')
+      }
+      // Start the clipboard write inside the click on browsers that require a user gesture.
+      await navigator.clipboard.write([new ClipboardItem({'image/png': clipboardPng(blob)})])
+      setStatus('copied')
+    } catch {
+      setStatus('failed')
+    }
+  }
+  return <>
+    <button type="button" aria-label="Copy image" onClick={copy} disabled={status === 'copying'}>
+      {status === 'copied' ? 'Copied' : status === 'failed' ? 'Copy failed' : 'Copy image'}
+    </button>
+    <span className="sr-only" role="status">
+      {status === 'copied' ? 'Image copied to clipboard.' : status === 'failed' ? 'Could not copy the image. Use Download to save it.' : ''}
+    </span>
+  </>
+}
+
 function seek(video: HTMLVideoElement, time: number): Promise<void> {
   const target = Math.max(0, Math.min(video.duration - .001, time))
   if (Math.abs(video.currentTime - target) < .0001 && video.readyState >= 2 && !video.seeking) return Promise.resolve()
@@ -232,6 +278,7 @@ export default function App() {
     <IconButton name="left" label="Previous frame" onClick={()=>navigate(-1)} disabled={index<=0}/>
     <span>{active.label} · {Math.max(0,index)+1}/{visible.length}</span>
     <IconButton name="right" label="Next frame" onClick={()=>navigate(1)} disabled={index>=visible.length-1}/>
+    <CopyFrameButton key={active.url} blob={active.blob}/>
     <button className="download-action" onClick={()=>save(active.blob,active.name)} aria-label="Download frame"><Icon name="download"/>Download</button>
   </div>
   return <MotionConfig reducedMotion="user"><Dialog.Root open={expanded} onOpenChange={setExpanded}><div className="app" onDragOver={e=>{e.preventDefault();if(!busy)setDragging(true)}} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))setDragging(false)}} onDrop={e=>{e.preventDefault();setDragging(false);if(busy)return;const file=e.dataTransfer.files[0];if(file)localFile(file);else if(linkImportEnabled) {const url=e.dataTransfer.getData('text/uri-list')||e.dataTransfer.getData('text/plain');if(url)importLink(url)}}}>
