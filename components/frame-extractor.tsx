@@ -1,10 +1,19 @@
 'use client'
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Slider } from '@base-ui/react/slider'
+import { ScrollArea } from '@base-ui/react/scroll-area'
 import { Dialog } from '@base-ui/react/dialog'
 import { motion, MotionConfig } from 'motion/react'
+import { HugeiconsIcon } from '@hugeicons/react'
+import {
+  ArrowLeft01Icon, ArrowRight01Icon, Cancel01Icon, Copy01Icon, CropIcon, Download02Icon,
+  Film01Icon, Link01Icon, ReloadIcon, ScissorIcon, Upload04Icon,
+} from '@hugeicons/core-free-icons'
+import { DropWave } from './drop-wave'
+import { ExtractionProgress } from './extraction-progress'
 import { ComposerSelect, intervalOptions, formatOptions } from './composer-select'
-import type { ButtonHTMLAttributes } from 'react'
+import type { ButtonHTMLAttributes, DragEvent } from 'react'
 
 type Frame = { id: number; label: string; blob: Blob; url: string; name: string }
 type Source = { url: string; name: string }
@@ -52,6 +61,11 @@ async function clipboardPng(blob: Blob): Promise<Blob> {
 
 function CopyFrameButton({blob}: {blob: Blob}) {
   const [status, setStatus] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle')
+  useEffect(() => {
+    if (status !== 'copied' && status !== 'failed') return
+    const timer = window.setTimeout(() => setStatus('idle'), 2200)
+    return () => window.clearTimeout(timer)
+  }, [status])
   async function copy() {
     setStatus('copying')
     try {
@@ -66,8 +80,11 @@ function CopyFrameButton({blob}: {blob: Blob}) {
     }
   }
   return <>
-    <button type="button" aria-label="Copy image" onClick={copy} disabled={status === 'copying'}>
-      {status === 'copied' ? 'Copied' : status === 'failed' ? 'Copy failed' : 'Copy image'}
+    <button type="button" className="copy-frame" aria-label="Copy image" onClick={copy} disabled={status === 'copying'}>
+      <Icon name="copy"/>
+      <span key={status} className="copy-frame-label">
+        {status === 'copied' ? 'Copied' : status === 'failed' ? 'Copy failed' : status === 'copying' ? 'Copying…' : 'Copy image'}
+      </span>
     </button>
     <span className="sr-only" role="status">
       {status === 'copied' ? 'Image copied to clipboard.' : status === 'failed' ? 'Could not copy the image. Use Download to save it.' : ''}
@@ -87,31 +104,62 @@ function seek(video: HTMLVideoElement, time: number): Promise<void> {
     video.currentTime = target
   })
 }
-const paths = {
-  upload:'M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5',
-  link:'M10 13a4 4 0 0 0 6 0l4-4a4 4 0 0 0-6-6l-2 2m2 6a4 4 0 0 0-6 0l-4 4a4 4 0 0 0 6 6l2-2',
-  settings:'M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6',
-  extract:'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M8 8h8v8H8z',
-  download:'M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4',
-  left:'m15 18-6-6 6-6', right:'m9 18 6-6-6-6',
-  close:'m6 6 12 12M18 6 6 18',
-  reset:'M3 12a9 9 0 1 1 3 6.7M3 5v7h7',
-  film:'M4 3h16v18H4zM8 3v18M16 3v18M4 8h4m-4 8h4m8-8h4m-4 8h4'
+const icons = {
+  upload: Upload04Icon, link: Link01Icon, clip: ScissorIcon, extract: CropIcon,
+  download: Download02Icon, left: ArrowLeft01Icon, right: ArrowRight01Icon, close: Cancel01Icon,
+  reset: ReloadIcon, film: Film01Icon, copy: Copy01Icon,
 }
-function Icon({name}: {name: keyof typeof paths}) { return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg> }
-function IconButton({name,label,...props}: ButtonHTMLAttributes<HTMLButtonElement> & {name: keyof typeof paths; label: string}) { return <button title={label} aria-label={label} {...props}><Icon name={name}/></button> }
+function Icon({name}: {name: keyof typeof icons}) {
+  return <HugeiconsIcon icon={icons[name]} size={18} strokeWidth={1.7} aria-hidden="true"/>
+}
+const TIMELINE_STEPS = 10000
+
+function ClipFilmstrip({url, duration}: {url: string; duration: number}) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const context = canvas.current?.getContext('2d')
+    if (!context) return
+    const preview = document.createElement('video')
+    preview.muted = true
+    preview.preload = 'auto'
+    let cancelled = false
+    async function paint() {
+      if (!context) return
+      try {
+        for (let i = 0; i < 8; i++) {
+          await seek(preview, duration * (i + .5) / 8)
+          if (cancelled) return
+          const scale = Math.max(96 / preview.videoWidth, 54 / preview.videoHeight)
+          const width = 96 / scale, height = 54 / scale
+          context.drawImage(preview, (preview.videoWidth - width) / 2, (preview.videoHeight - height) / 2,
+            width, height, i * 96, 0, 96, 54)
+        }
+      } catch {
+        // The handles remain usable if the browser cannot seek thumbnail previews.
+      }
+    }
+    preview.addEventListener('loadeddata', paint, {once:true})
+    preview.src = url
+    return () => {
+      cancelled = true
+      preview.removeEventListener('loadeddata', paint)
+      preview.removeAttribute('src')
+      preview.load()
+    }
+  }, [url, duration])
+  return <canvas className="clip-filmstrip" ref={canvas} width={768} height={54} aria-hidden="true"/>
+}
+
+function IconButton({name,label,...props}: ButtonHTMLAttributes<HTMLButtonElement> & {name: keyof typeof icons; label: string}) { return <button title={label} aria-label={label} {...props}><Icon name={name}/></button> }
 
 export default function App() {
   const [source,setSource] = useState<Source | null>(null)
   const [meta,setMeta] = useState<VideoMeta | null>(null)
   const [ready,setReady] = useState(false)
   const [mode,setMode] = useState('0.5')
-  const [fps,setFps] = useState<number | string>(30)
-  const [nth,setNth] = useState<number | string>(1)
-  const [start,setStart] = useState<number | string>(0)
-  const [end,setEnd] = useState<number | string>(0)
+  const [start,setStart] = useState(0)
+  const [end,setEnd] = useState(0)
   const [format,setFormat] = useState('image/png')
-  const [showSettings,setShowSettings] = useState(false)
   const [showLink,setShowLink] = useState(false)
   const [link,setLink] = useState('')
   const [fallback,setFallback] = useState<{url:string;filename:string} | null>(null)
@@ -125,17 +173,29 @@ export default function App() {
   const [exporting,setExporting] = useState(false)
   const [error,setError] = useState('')
   const [dragging,setDragging] = useState(false)
+  const [editingClip,setEditingClip] = useState(false)
+  const [wave,setWave] = useState<{id:number;direction:'outward'|'inward'} | null>(null)
+  const waveId = useRef(0)
+  const finishWave = useCallback((id: number) => setWave(current => current?.id === id ? null : current), [])
   const input = useRef<HTMLInputElement>(null), video = useRef<HTMLVideoElement>(null), rail = useRef<HTMLDivElement>(null)
-  const auto = useRef(false), lock = useRef(false), touch = useRef(0)
+  const lock = useRef(false), touch = useRef(0)
   const run = useRef(0)
   const importAbort = useRef<AbortController | null>(null)
   const imageLayout = useId()
   const ownedSource = useRef<string | null>(null), ownedFrames = useRef<Frame[]>([])
-  const busy = importing || !!progress || exporting
+  const busy = importing || !!progress || exporting || wave?.direction === 'inward'
   const visible = useMemo(() => frames.filter(f => f.label.includes(search.trim())),[frames,search])
   const foundIndex = visible.findIndex(f => f.id === selected)
   const index = foundIndex < 0 && visible.length ? 0 : foundIndex
   const active = visible[index] || visible[0]
+  const showClip = Boolean(source && meta && ready && !busy && (editingClip || !active))
+  function updateClip(values: readonly number[], duration: number, activeIndex: number) {
+    const [from, to] = values.map(value => value * duration / TIMELINE_STEPS)
+    setStart(from)
+    setEnd(to)
+    const v = video.current
+    if (v) v.currentTime = Math.max(0, Math.min(v.duration - .001, activeIndex === 0 ? from : to))
+  }
   function clearFrames() {
     ownedFrames.current.forEach(f => URL.revokeObjectURL(f.url))
     ownedFrames.current = []; setFrames([]); setSelected(null); setSearch(''); setExpanded(false)
@@ -146,23 +206,58 @@ export default function App() {
   }, [])
   function reset() {
     run.current++; importAbort.current?.abort(); importAbort.current=null
-    auto.current=false;lock.current=false
+    lock.current=false
+    setWave(null);setEditingClip(false)
     video.current?.pause()
     if(ownedSource.current){URL.revokeObjectURL(ownedSource.current);ownedSource.current=null}
     clearFrames();setSource(null);setMeta(null);setReady(false);setStart(0);setEnd(0)
-    setProgress(null);setImporting(false);setExporting(false);setError('');setFallback(null);setLink('');setPermission(false);setShowLink(false);setShowSettings(false);setDragging(false)
+    setProgress(null);setImporting(false);setExporting(false);setError('');setFallback(null);setLink('');setPermission(false);setShowLink(false);setDragging(false)
     if(input.current)input.current.value=''
   }
-  function load(file: File, automatic = true) {
-    if (!file || (!file.type.startsWith('video/') && !/\.(mp4|mov|webm|m4v|ogv)$/i.test(file.name))) throw new Error('Choose a supported video file.')
+  function load(file: File) {
+    const imageExtension = file.name.match(/\.(png|jpe?g|webp|gif|avif)$/i)?.[1].toLowerCase()
+    const image = /^image\/(png|jpeg|webp|gif|avif)$/.test(file.type) || Boolean(imageExtension)
+    const supportedVideo = file.type.startsWith('video/') || /\.(mp4|mov|webm|m4v|ogv|mkv|avi)$/i.test(file.name)
+    if (!image && !supportedVideo) throw new Error('Choose a video or a PNG, JPEG, WebP, GIF, or AVIF image.')
+    video.current?.pause()
     clearFrames()
     if (ownedSource.current) URL.revokeObjectURL(ownedSource.current)
-    const url = URL.createObjectURL(file); ownedSource.current = url
-    auto.current = automatic; setReady(false); setMeta(null); setError(''); setFallback(null)
+    ownedSource.current = null
+    setReady(false); setMeta(null); setError(''); setFallback(null)
     setShowLink(false);setPermission(false)
+    setEditingClip(!image)
+    if (image) {
+      const type = file.type.startsWith('image/') ? file.type : 'image/' + (/^jpe?g$/.test(imageExtension ?? '') ? 'jpeg' : imageExtension)
+      const blob = file.type === type ? file : file.slice(0, file.size, type)
+      const frame = {id: 0, label: stamp(0), blob, url: URL.createObjectURL(blob), name: file.name}
+      ownedFrames.current = [frame]
+      setFrames([frame]);setSelected(0);setSource(null)
+      return
+    }
+    const url = URL.createObjectURL(file); ownedSource.current = url
     setSource({url,name:file.name})
   }
-  function localFile(file?: File) { if (!file || busy || lock.current) return; try {load(file)} catch(e){setError(message(e))} }
+  function localFile(file?: File) {
+    if (!file || busy || lock.current) return
+    try {
+      load(file)
+      setWave({id:++waveId.current,direction:'outward'})
+    } catch(e) {
+      setError(message(e))
+    }
+  }
+  function dropMedia(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault()
+    setDragging(false)
+    if (busy || lock.current) return
+    const file = event.dataTransfer.files[0]
+    if (file) {
+      localFile(file)
+    } else if (linkImportEnabled) {
+      const url = event.dataTransfer.getData('text/uri-list') || event.dataTransfer.getData('text/plain')
+      if (url) void importLink(url)
+    }
+  }
   async function importLink(raw = link) {
     if (busy || lock.current) return
     setLink(raw)
@@ -204,7 +299,7 @@ export default function App() {
       if(!size)throw new Error('The video is empty.')
       const mime=type.startsWith('video/')?type:/\.webm$/i.test(resolved.filename)?'video/webm':/\.mov$/i.test(resolved.filename)?'video/quicktime':/\.ogv$/i.test(resolved.filename)?'video/ogg':'video/mp4'
       if(operation!==run.current)return
-      load(new File(chunks,resolved.filename,{type:mime}),true)
+      load(new File(chunks,resolved.filename,{type:mime}))
       setShowLink(false);setPermission(false)
     }catch(e){
       if(operation!==run.current)return
@@ -213,17 +308,17 @@ export default function App() {
       setShowLink(true)
     }finally{if(operation===run.current){lock.current=false;setImporting(false);importAbort.current=null}}
   }
-  async function extract(full = false) {
+  async function extract() {
     const v = video.current
     if (!v || v.readyState < 2 || lock.current) return
-    const from = full ? 0 : Math.max(0,Number(start))
-    const to = full ? v.duration : Math.min(v.duration,Number(end))
-    const step = mode === 'frame' ? Math.max(1,Number(nth)||1)/Math.min(120,Math.max(1,Number(fps)||30)) : Math.max(.05,Number(mode)||.5)
+    const from = Math.max(0,Number(start))
+    const to = Math.min(v.duration,Number(end))
+    const step = Number(mode)
     const total = Math.ceil((to-from)/step)
     if (!Number.isFinite(total) || total <= 0) {setError('Choose a valid start and end time.');return}
     if (total > MAX_FRAMES) {setError('Choose a shorter range or longer interval (maximum 1,500 frames).');return}
     const operation=++run.current
-    lock.current = true; setError(''); clearFrames(); v.pause()
+    lock.current = true; setError(''); clearFrames(); v.pause(); setEditingClip(false)
     setProgress({done:0,total})
     const canvas = document.createElement('canvas'); canvas.width = v.videoWidth; canvas.height = v.videoHeight
     const ctx = canvas.getContext('2d')
@@ -242,9 +337,17 @@ export default function App() {
         result.push({id:i,label,blob,url:URL.createObjectURL(blob),name:'frame-'+label.replace(/[:.]/g,'-')+'.'+extension(blob)})
         setProgress({done:i+1,total})
       }
+      if (operation === run.current && result.length === total && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        await new Promise(resolve => setTimeout(resolve, 180))
+      }
     } catch(e) {if(operation===run.current)setError(message(e))}
     finally {
-      if(operation===run.current){ownedFrames.current=result;setFrames(result);setSelected(result[0]?.id ?? null);setProgress(null);lock.current=false}
+      if(operation===run.current){
+        if (result.length === total && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          setWave({id:++waveId.current,direction:'inward'})
+        }
+        ownedFrames.current=result;setFrames(result);setSelected(result[0]?.id ?? null);setProgress(null);lock.current=false
+      }
       else result.forEach(f=>URL.revokeObjectURL(f.url))
     }
   }
@@ -271,7 +374,8 @@ export default function App() {
     try {const zip = new JSZip();visible.forEach(f=>zip.file(f.name,f.blob));const blob=await zip.generateAsync({type:'blob',compression:'STORE'});if(operation===run.current)save(blob,'vid-frame.zip')}
     catch(e){if(operation===run.current)setError(message(e))}finally{if(operation===run.current)setExporting(false)}
   }
-  const viewerImage = active && <motion.img layoutId={'frame-image-'+imageLayout} transition={{type:'spring',stiffness:310,damping:33}} className="large" src={active.url} alt={'Screenshot at '+active.label}
+  const viewerImage = active && <motion.img layoutId={'frame-image-'+imageLayout} transition={{type:'spring',stiffness:310,damping:33}} className="large" src={active.url} alt={source ? 'Screenshot at '+active.label : active.name}
+    onError={()=>setError('This browser could not display the image. Try PNG or JPEG.')}
     onTouchStart={e=>{touch.current=e.changedTouches[0].clientX}}
     onTouchEnd={e=>{const delta=e.changedTouches[0].clientX-touch.current;if(Math.abs(delta)>35)navigate(delta<0?1:-1)}}/>
   const viewerControls = active && <div className="viewer-controls">
@@ -281,18 +385,20 @@ export default function App() {
     <CopyFrameButton key={active.url} blob={active.blob}/>
     <button className="download-action" onClick={()=>save(active.blob,active.name)} aria-label="Download frame"><Icon name="download"/>Download</button>
   </div>
-  return <MotionConfig reducedMotion="user"><Dialog.Root open={expanded} onOpenChange={setExpanded}><div className="app" onDragOver={e=>{e.preventDefault();if(!busy)setDragging(true)}} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))setDragging(false)}} onDrop={e=>{e.preventDefault();setDragging(false);if(busy)return;const file=e.dataTransfer.files[0];if(file)localFile(file);else if(linkImportEnabled) {const url=e.dataTransfer.getData('text/uri-list')||e.dataTransfer.getData('text/plain');if(url)importLink(url)}}}>
+  return <MotionConfig reducedMotion="user"><Dialog.Root open={expanded} onOpenChange={setExpanded}><div className="app" data-wave={wave?.direction} data-results={!!source && frames.length > 0 || undefined} onDragOver={e=>{e.preventDefault();if(!busy)setDragging(true)}} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))setDragging(false)}} onDrop={dropMedia}>
+    {wave !== null && <DropWave key={wave.id} id={wave.id} direction={wave.direction} onComplete={finishWave}/>}
     <header className="app-header"><h1 className="brand"><Icon name="film"/>vid-frame <span className="sr-only">– Video Frame Extractor</span></h1></header>
-    <input ref={input} type="file" accept="video/*,.mov,.mp4,.webm" hidden onChange={e=>{localFile(e.currentTarget.files?.[0]);e.currentTarget.value=''}}/>
-    <video ref={video} key={source?.url||'empty'} src={source?.url} preload="auto" muted playsInline hidden
-      onLoadedMetadata={e=>{const v=e.currentTarget;setMeta({duration:v.duration,width:v.videoWidth,height:v.videoHeight});setStart(0);setEnd(v.duration)}}
-      onLoadedData={()=>{setReady(true);if(auto.current){auto.current=false;extract(true)}}}
-      onError={()=>{setReady(false);auto.current=false;setError('This video format could not be decoded.')}}/>
+    <input ref={input} type="file" accept="video/*,.mkv,.avi,image/png,image/jpeg,image/webp,image/gif,image/avif" hidden onChange={e=>{localFile(e.currentTarget.files?.[0]);e.currentTarget.value=''}}/>
     <main className="stage">
-      {progress ? <div className="progress-box"><div className="progress"><i style={{width:100*progress.done/progress.total+'%'}}/></div><p>Extracting {progress.done} / {progress.total}</p></div>
+    <video className="clip-preview" data-revealed={showClip && wave === null || undefined} ref={video} key={source?.url||'empty'} src={source?.url} preload="auto" muted playsInline hidden={!showClip}
+      onLoadedMetadata={e=>{const v=e.currentTarget;setMeta({duration:v.duration,width:v.videoWidth,height:v.videoHeight});setStart(0);setEnd(v.duration)}}
+      onLoadedData={()=>setReady(true)}
+      onError={()=>{if(source){setReady(false);setError('This browser could not play the video. Try an H.264 MP4 or WebM.')}}}/>
+      {progress ? <ExtractionProgress done={progress.done} total={progress.total}/>
       : importing ? <p>Importing video…</p>
+      : showClip ? null
       : active ? <><Dialog.Trigger className="image-button" title="Expand screenshot" aria-label="Expand screenshot">{viewerImage}</Dialog.Trigger>{viewerControls}</>
-      : <><button className={'drop '+(dragging?'dragging':'')} onClick={()=>input.current?.click()} disabled={busy}><span className="drop-icon"><Icon name="upload"/></span><strong>{source?source.name:'Drop your video here'}</strong><span>{meta?stamp(meta.duration)+' · '+meta.width+' × '+meta.height:'or click to browse files'}</span></button>
+      : <><button className={'drop '+(dragging?'dragging':'')} onClick={()=>input.current?.click()} disabled={busy}><span className="drop-icon"><Icon name="upload"/></span><strong>{source?source.name:'Drop a video or image'}</strong><span>{meta?stamp(meta.duration)+' · '+meta.width+' × '+meta.height:'or click to browse files'}</span></button>
       {linkImportEnabled && <button className="link-toggle" onClick={()=>setShowLink(v=>!v)}><Icon name="link"/>Import from link</button>}</>}
       {linkImportEnabled && showLink && !busy && <form className="link-form" onSubmit={e=>{e.preventDefault();importLink()}}><input autoFocus type="url" required placeholder="Paste X, YouTube, Facebook or video URL" aria-label="Video URL" value={link} onChange={e=>{setLink(e.target.value);setFallback(null);setError('')}}/><button type="submit">Import</button></form>}
       {linkImportEnabled && showLink && !busy && <label className="permission-note"><input type="checkbox" checked={permission} onChange={e=>setPermission(e.target.checked)}/> I have permission to use this video.</label>}
@@ -300,17 +406,45 @@ export default function App() {
       {error && <p role="alert" className="error">{error}</p>}
     </main>
     <div className="dock-wrap">
-      {frames.length>0 && <section className="rail"><div className="rail-head"><input aria-label="Search timestamps" placeholder="Search timestamp" value={search} onChange={e=>{setSearch(e.target.value);setSelected(null)}}/><span>{visible.length} frames</span><IconButton name="left" label="Scroll thumbnails left" onClick={()=>rail.current?.scrollBy({left:-320,behavior:'smooth'})}/><IconButton name="right" label="Scroll thumbnails right" onClick={()=>rail.current?.scrollBy({left:320,behavior:'smooth'})}/><button className="export-action" disabled={busy||!visible.length} onClick={exportZip}>{exporting?'Exporting…':'Export ZIP'}</button></div>
-        <div className="strip" ref={rail}>{visible.map(f=><button key={f.id} className="thumb" aria-current={active?.id===f.id} onClick={()=>setSelected(f.id)}><img src={f.url} alt={f.label} loading="lazy"/><span>{f.label}</span></button>)}</div></section>}
-      {showSettings && <div className="settings"><label>Start (s)<input type="number" min="0" step=".1" value={start} onChange={e=>setStart(e.target.value)} disabled={busy}/></label><label>End (s)<input type="number" min="0" step=".1" value={end} onChange={e=>setEnd(e.target.value)} disabled={busy}/></label><label>FPS<input type="number" min="1" max="120" value={fps} onChange={e=>setFps(e.target.value)} disabled={busy}/></label><label>Every N frames<input type="number" min="1" value={nth} onChange={e=>setNth(e.target.value)} disabled={busy}/></label></div>}
+      {frames.length>0 && <section className="rail" inert={wave?.direction === 'inward'}><div className="rail-head"><input aria-label="Search timestamps" placeholder="Search timestamp" value={search} onChange={e=>{setSearch(e.target.value);setSelected(null)}}/><span>{visible.length} frames</span><IconButton name="left" label="Scroll thumbnails left" onClick={()=>rail.current?.scrollBy({left:-320,behavior:'smooth'})}/><IconButton name="right" label="Scroll thumbnails right" onClick={()=>rail.current?.scrollBy({left:320,behavior:'smooth'})}/><button className="export-action" disabled={busy||!visible.length} onClick={exportZip}>{exporting?'Exporting…':'Export ZIP'}</button></div>
+        <ScrollArea.Root className="frame-scroll"><ScrollArea.Viewport className="frame-scroll-viewport" ref={rail}><ScrollArea.Content className="strip">{visible.map(f=><button key={f.id} className="thumb" aria-current={active?.id===f.id} onClick={()=>setSelected(f.id)}><img src={f.url} alt={f.label} loading="lazy"/><span>{f.label}</span></button>)}</ScrollArea.Content></ScrollArea.Viewport><ScrollArea.Scrollbar orientation="horizontal" className="frame-scrollbar"><ScrollArea.Thumb className="frame-scroll-thumb"/></ScrollArea.Scrollbar></ScrollArea.Root></section>}
+      {showClip && source && meta && <section className="clip-editor" aria-label="Clip range" inert={wave !== null} data-revealed={wave === null || undefined}>
+        <div className="clip-times" aria-hidden="true"><span>{stamp(start)}</span><span>{stamp(end)}</span></div>
+        <Slider.Root
+          value={[start / meta.duration, end / meta.duration].map(value=>Math.round(value * TIMELINE_STEPS))}
+          max={TIMELINE_STEPS} largeStep={250} minStepsBetweenValues={1} thumbCollisionBehavior="none"
+          onValueChange={(values, details)=>updateClip(values,meta.duration,details.activeThumbIndex)}>
+          <Slider.Control className="clip-control">
+            <Slider.Track className="clip-track">
+              <ClipFilmstrip key={source.url} url={source.url} duration={meta.duration}/>
+              <Slider.Indicator className="clip-selection" style={{position:'absolute',insetBlockStart:0}}/>
+            </Slider.Track>
+            <Slider.Thumb className="clip-handle" index={0} getAriaLabel={()=>'Clip start'}
+              getAriaValueText={(_,value)=>stamp(value * meta.duration / TIMELINE_STEPS)}/>
+            <Slider.Thumb className="clip-handle" index={1} getAriaLabel={()=>'Clip end'}
+              getAriaValueText={(_,value)=>stamp(value * meta.duration / TIMELINE_STEPS)}/>
+          </Slider.Control>
+        </Slider.Root>
+      </section>}
       <div className="dock">
+        <div className="dock-group">
         <IconButton name="upload" label="Upload video" onClick={()=>input.current?.click()} disabled={busy}/>
         {linkImportEnabled && <IconButton name="link" label="Import from link" onClick={()=>setShowLink(v=>!v)} disabled={busy}/>}<i/>
-        <ComposerSelect label="Extraction interval" value={mode} options={intervalOptions} onValueChange={setMode} disabled={busy}/>
+        <ComposerSelect label="Extraction interval" value={mode} compactLabel={mode + 's'} options={intervalOptions} onValueChange={setMode} disabled={busy}/>
         <i/><ComposerSelect label="Image format" value={format} options={formatOptions} onValueChange={setFormat} disabled={busy}/>
-        <i/><IconButton name="settings" label="Time range and frame settings" onClick={()=>setShowSettings(v=>!v)}/>
-        <button className="extract" onClick={()=>extract()} disabled={!ready||busy}><Icon name="extract"/>Extract</button>
-        <i/><button className="reset-action" onClick={reset} disabled={!source&&!busy&&!link&&!error&&!frames.length}><Icon name="reset"/>Reset</button>
+        </div>
+        <i/>
+        <div className="dock-group">
+        {ready && !showClip && <IconButton name="clip" label="Edit clip" disabled={busy} onClick={()=>setEditingClip(true)}/>}
+        <button className="extract" aria-label="Extract" title="Extract" onClick={()=>extract()} disabled={!ready||busy||!!wave||end<=start}><Icon name="extract"/><span className="extract-label">Extract</span></button>
+        <i className="reset-divider"/><button className="reset-action" onClick={reset} disabled={!source&&!busy&&!link&&!error&&!frames.length}><Icon name="reset"/>Reset</button>
+        <i/><a className="github-action" href="https://github.com/naymurdev/vid-frame" target="_blank" rel="noreferrer" aria-label="View VidFrame on GitHub" title="View on GitHub">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/>
+            <path d="M9 18c-4.51 2-5-2-7-2"/>
+          </svg>
+        </a>
+        </div>
       </div>
     </div>
   </div>

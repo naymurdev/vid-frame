@@ -16,4 +16,4 @@ The API returns JSON, not video bytes. Video files are fetched by the browser, u
 
 npm test; npm run typecheck; npm run build. Fixture tests cover the resolver parser and redirect allowlist, not live imports.
 
-Local file selection/drop automatically begins extraction using the configured interval and format. Reset clears the current session and cancels active imports or extraction; Extract remains available for re-extraction. The screenshot viewer adapts the shared layout animation pattern described at https://motion-primitives.com/docs/morphing-dialog using Motion and Base UI Dialog.
+Select or drop a video, choose a start and end in the clip editor, then select Extract. Images open directly in the viewer. Reset clears the current session and cancels active imports or extraction. The screenshot viewer adapts the shared layout animation pattern described at https://motion-primitives.com/docs/morphing-dialog using Motion and Base UI Dialog.
