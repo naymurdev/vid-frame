@@ -7,15 +7,18 @@ import { Dialog } from '@base-ui/react/dialog'
 import { motion, MotionConfig } from 'motion/react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
-  ArrowLeft01Icon, ArrowRight01Icon, Cancel01Icon, Copy01Icon, CropIcon, Download02Icon,
+  ArrowLeft01Icon, ArrowRight01Icon, Cancel01Icon, Copy01Icon, CornerDownLeftIcon, CropIcon, Download02Icon,
   Film01Icon, Link01Icon, ReloadIcon, ScissorIcon, Upload04Icon,
 } from '@hugeicons/core-free-icons'
 import { DropWave } from './drop-wave'
 import { ExtractionProgress } from './extraction-progress'
+import { renderStoryboard, sampleStoryboard } from '../lib/storyboard'
+import { readLocalVideo, writeLocalVideo } from '../lib/local-video'
 import { ComposerSelect, intervalOptions, formatOptions } from './composer-select'
 import type { ButtonHTMLAttributes, DragEvent } from 'react'
 
 type Frame = { id: number; label: string; blob: Blob; url: string; name: string }
+type StoryboardFrame = Pick<Frame, 'id'|'label'|'blob'|'url'>
 type Source = { url: string; name: string }
 type VideoMeta = { duration: number; width: number; height: number }
 type Progress = { done: number; total: number }
@@ -59,31 +62,38 @@ async function clipboardPng(blob: Blob): Promise<Blob> {
   }
 }
 
-function CopyFrameButton({blob}: {blob: Blob}) {
-  const [status, setStatus] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle')
+function CopyImageButton({label, getImage, imageKey = label, disabled}: {label: string; getImage: () => Promise<Blob>; imageKey?: string; disabled?: boolean}) {
+  type Feedback = {key: string; status: 'idle' | 'copying' | 'copied' | 'failed'}
+  const [feedback, setFeedback] = useState<Feedback | null>(null)
+  if (feedback && feedback.key !== imageKey) setFeedback(null)
+  const current = feedback?.key === imageKey ? feedback : null
+  const status = current?.status ?? 'idle'
   useEffect(() => {
     if (status !== 'copied' && status !== 'failed') return
-    const timer = window.setTimeout(() => setStatus('idle'), 2200)
+    const timer = window.setTimeout(() => {
+      setFeedback(latest => latest === current ? {key: imageKey, status: 'idle'} : latest)
+    }, 2200)
     return () => window.clearTimeout(timer)
-  }, [status])
+  }, [status, current, imageKey])
   async function copy() {
-    setStatus('copying')
+    const pending: Feedback = {key: imageKey, status: 'copying'}
+    setFeedback(pending)
     try {
       if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
         throw new Error('Image clipboard is unavailable.')
       }
       // Start the clipboard write inside the click on browsers that require a user gesture.
-      await navigator.clipboard.write([new ClipboardItem({'image/png': clipboardPng(blob)})])
-      setStatus('copied')
+      await navigator.clipboard.write([new ClipboardItem({'image/png': getImage()})])
+      setFeedback(latest => latest === pending ? {key: imageKey, status: 'copied'} : latest)
     } catch {
-      setStatus('failed')
+      setFeedback(latest => latest === pending ? {key: imageKey, status: 'failed'} : latest)
     }
   }
   return <>
-    <button type="button" className="copy-frame" aria-label="Copy image" onClick={copy} disabled={status === 'copying'}>
+    <button type="button" className="copy-frame" aria-label={label} onClick={copy} disabled={disabled || status === 'copying'}>
       <Icon name="copy"/>
-      <span key={status} className="copy-frame-label">
-        {status === 'copied' ? 'Copied' : status === 'failed' ? 'Copy failed' : status === 'copying' ? 'Copying…' : 'Copy image'}
+      <span key={status === 'copying' ? 'idle' : status} className="copy-frame-label" data-animate={!!current && status !== 'copying' || undefined}>
+        {status === 'copied' ? 'Copied' : status === 'failed' ? 'Copy failed' : label}
       </span>
     </button>
     <span className="sr-only" role="status">
@@ -92,22 +102,25 @@ function CopyFrameButton({blob}: {blob: Blob}) {
   </>
 }
 
-function seek(video: HTMLVideoElement, time: number): Promise<void> {
+function seek(video: HTMLVideoElement, time: number, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted()
   const target = Math.max(0, Math.min(video.duration - .001, time))
   if (Math.abs(video.currentTime - target) < .0001 && video.readyState >= 2 && !video.seeking) return Promise.resolve()
   return new Promise((resolve,reject) => {
-    const clean = () => { clearTimeout(timer); video.removeEventListener('seeked', done); video.removeEventListener('error', fail) }
+    const clean = () => { clearTimeout(timer); video.removeEventListener('seeked', done); video.removeEventListener('error', fail); signal?.removeEventListener('abort', abort) }
     const done = () => { clean(); resolve() }
     const fail = () => { clean(); reject(new Error('Unable to seek this video.')) }
+    const abort = () => { clean(); reject(signal?.reason) }
     const timer = setTimeout(fail, 10000)
     video.addEventListener('seeked', done); video.addEventListener('error', fail)
+    signal?.addEventListener('abort', abort, {once:true})
     video.currentTime = target
   })
 }
 const icons = {
   upload: Upload04Icon, link: Link01Icon, clip: ScissorIcon, extract: CropIcon,
   download: Download02Icon, left: ArrowLeft01Icon, right: ArrowRight01Icon, close: Cancel01Icon,
-  reset: ReloadIcon, film: Film01Icon, copy: Copy01Icon,
+  reset: ReloadIcon, film: Film01Icon, copy: Copy01Icon, enter: CornerDownLeftIcon,
 }
 function Icon({name}: {name: keyof typeof icons}) {
   return <HugeiconsIcon icon={icons[name]} size={18} strokeWidth={1.7} aria-hidden="true"/>
@@ -167,9 +180,16 @@ export default function App() {
   const [importing,setImporting] = useState(false)
   const [progress,setProgress] = useState<Progress | null>(null)
   const [frames,setFrames] = useState<Frame[]>([])
+  const [view,setView] = useState<'frames'|'storyboard'>('frames')
+  const [storyboard,setStoryboard] = useState<StoryboardFrame[]>([])
+  const [storyboardGap,setStoryboardGap] = useState(3)
+  const [gapInput,setGapInput] = useState('3')
+  const [storyboardError,setStoryboardError] = useState('')
+  const [storyboardProgress,setStoryboardProgress] = useState<Progress | null>(null)
   const [search,setSearch] = useState('')
   const [selected,setSelected] = useState<number | null>(null)
   const [expanded,setExpanded] = useState(false)
+  const [storyboardPreview,setStoryboardPreview] = useState<StoryboardFrame | null>(null)
   const [exporting,setExporting] = useState(false)
   const [error,setError] = useState('')
   const [dragging,setDragging] = useState(false)
@@ -183,12 +203,58 @@ export default function App() {
   const importAbort = useRef<AbortController | null>(null)
   const imageLayout = useId()
   const ownedSource = useRef<string | null>(null), ownedFrames = useRef<Frame[]>([])
+  const storageVersion = useRef(0)
   const busy = importing || !!progress || exporting || wave?.direction === 'inward'
   const visible = useMemo(() => frames.filter(f => f.label.includes(search.trim())),[frames,search])
   const foundIndex = visible.findIndex(f => f.id === selected)
   const index = foundIndex < 0 && visible.length ? 0 : foundIndex
   const active = visible[index] || visible[0]
-  const showClip = Boolean(source && meta && ready && !busy && (editingClip || !active))
+  const expandedPanel = view === 'storyboard' ? storyboardPreview : null
+  const showClip = Boolean(source && meta && ready && !busy && view === 'frames' && (editingClip || !active))
+  const storyboardSource = view === 'storyboard' && ready ? source?.url : undefined
+  useEffect(() => {
+    setStoryboard([])
+    setStoryboardError('')
+    setStoryboardProgress(null)
+    if (!storyboardSource) return
+    const controller = new AbortController()
+    const {signal} = controller
+    let resources: StoryboardFrame[] = []
+    void sampleStoryboard(storyboardSource,start,end,storyboardGap,signal,seek,
+      (done,total)=>setStoryboardProgress({done,total})).then(panels => {
+      if (signal.aborted) return
+      resources = panels.map(({time,blob}, id) => ({id,label:stamp(time),blob,url:URL.createObjectURL(blob)}))
+      setStoryboard(resources)
+    }).catch(error => { if (!signal.aborted) setStoryboardError(message(error)) })
+    return () => {
+      controller.abort()
+      resources.forEach(frame => URL.revokeObjectURL(frame.url))
+    }
+  }, [storyboardSource,start,end,storyboardGap])
+  useEffect(() => {
+    let cancelled = false
+    void readLocalVideo().then(file => {
+      if (!file || cancelled || storageVersion.current) return
+      const url = URL.createObjectURL(file)
+      ownedSource.current = url
+      setSource({url,name:file.name})
+      setEditingClip(true)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [])
+  function rememberVideo(file?: File) {
+    const version = ++storageVersion.current
+    void writeLocalVideo(file).catch(() => {
+      if (version === storageVersion.current) setError(file ? 'The video could not be saved for reloads.' : 'The saved video could not be cleared.')
+    })
+  }
+  function commitStoryboardGap() {
+    const gap = Number(gapInput)
+    if (Number.isFinite(gap) && gap >= .1) {
+      setStoryboardGap(gap)
+      setGapInput(String(gap))
+    } else setGapInput(String(storyboardGap))
+  }
   function updateClip(values: readonly number[], duration: number, activeIndex: number) {
     const [from, to] = values.map(value => value * duration / TIMELINE_STEPS)
     setStart(from)
@@ -197,14 +263,16 @@ export default function App() {
     if (v) v.currentTime = Math.max(0, Math.min(v.duration - .001, activeIndex === 0 ? from : to))
   }
   function clearFrames() {
+    setView('frames')
     ownedFrames.current.forEach(f => URL.revokeObjectURL(f.url))
-    ownedFrames.current = []; setFrames([]); setSelected(null); setSearch(''); setExpanded(false)
+    ownedFrames.current = []; setFrames([]); setSelected(null); setSearch(''); setExpanded(false); setStoryboardPreview(null)
   }
   useEffect(() => () => {
     if (ownedSource.current) URL.revokeObjectURL(ownedSource.current)
     ownedFrames.current.forEach(f => URL.revokeObjectURL(f.url))
   }, [])
   function reset() {
+    rememberVideo()
     run.current++; importAbort.current?.abort(); importAbort.current=null
     lock.current=false
     setWave(null);setEditingClip(false)
@@ -219,6 +287,7 @@ export default function App() {
     const image = /^image\/(png|jpeg|webp|gif|avif)$/.test(file.type) || Boolean(imageExtension)
     const supportedVideo = file.type.startsWith('video/') || /\.(mp4|mov|webm|m4v|ogv|mkv|avi)$/i.test(file.name)
     if (!image && !supportedVideo) throw new Error('Choose a video or a PNG, JPEG, WebP, GIF, or AVIF image.')
+    rememberVideo(image ? undefined : file)
     video.current?.pause()
     clearFrames()
     if (ownedSource.current) URL.revokeObjectURL(ownedSource.current)
@@ -358,6 +427,7 @@ export default function App() {
   }
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (view === 'storyboard') return
       if (['INPUT','SELECT','TEXTAREA'].includes(e.target instanceof HTMLElement ? e.target.tagName : '')) return
       if(e.target instanceof HTMLElement && e.target.closest('[role="listbox"], [role="combobox"]'))return
       if(!expanded && e.target instanceof HTMLButtonElement)return
@@ -365,7 +435,7 @@ export default function App() {
     }
     window.addEventListener('keydown',handler)
     return () => window.removeEventListener('keydown',handler)
-  },[visible,index,expanded])
+  },[visible,index,expanded,view])
   useEffect(() => {rail.current?.querySelector('[aria-current="true"]')?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'smooth'})},[selected,search])
   async function exportZip() {
     if (!visible.length || busy || lock.current) return
@@ -382,9 +452,16 @@ export default function App() {
     <IconButton name="left" label="Previous frame" onClick={()=>navigate(-1)} disabled={index<=0}/>
     <span>{active.label} · {Math.max(0,index)+1}/{visible.length}</span>
     <IconButton name="right" label="Next frame" onClick={()=>navigate(1)} disabled={index>=visible.length-1}/>
-    <CopyFrameButton key={active.url} blob={active.blob}/>
+    <CopyImageButton imageKey={active.url} label="Copy image" getImage={()=>clipboardPng(active.blob)}/>
     <button className="download-action" onClick={()=>save(active.blob,active.name)} aria-label="Download frame"><Icon name="download"/>Download</button>
   </div>
+  async function downloadStoryboard() {
+    try {
+      save(await renderStoryboard(storyboard), 'vidframe-storyboard.png')
+    } catch (error) {
+      setError(message(error))
+    }
+  }
   return <MotionConfig reducedMotion="user"><Dialog.Root open={expanded} onOpenChange={setExpanded}><div className="app" data-wave={wave?.direction} data-results={!!source && frames.length > 0 || undefined} onDragOver={e=>{e.preventDefault();if(!busy)setDragging(true)}} onDragLeave={e=>{if(!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)))setDragging(false)}} onDrop={dropMedia}>
     {wave !== null && <DropWave key={wave.id} id={wave.id} direction={wave.direction} onComplete={finishWave}/>}
     <header className="app-header"><h1 className="brand"><Icon name="film"/>vid-frame <span className="sr-only">– Video Frame Extractor</span></h1></header>
@@ -397,6 +474,40 @@ export default function App() {
       {progress ? <ExtractionProgress done={progress.done} total={progress.total}/>
       : importing ? <p>Importing video…</p>
       : showClip ? null
+      : view === 'storyboard' && source ? <section className="storyboard-panel" aria-label="Storyboard">
+        <ScrollArea.Root className="storyboard-scroll">
+          <ScrollArea.Viewport className="storyboard-viewport">
+            <ScrollArea.Content>
+        {storyboard.length > 0 && <ol className="storyboard-grid" aria-label="Storyboard panels">
+          {storyboard.map((frame, panel) => <li key={frame.id}>
+            <Dialog.Trigger type="button" aria-label={'Enlarge panel ' + (panel + 1) + ' at ' + frame.label}
+              onClick={()=>setStoryboardPreview(frame)}>
+              <motion.img layoutId={imageLayout + '-storyboard-' + frame.id} transition={{type:'spring',stiffness:310,damping:33}} src={frame.url} alt="" draggable={false}/>
+              <span>{panel + 1} <time>{frame.label}</time></span>
+            </Dialog.Trigger>
+          </li>)}
+        </ol>}
+            </ScrollArea.Content>
+          </ScrollArea.Viewport>
+          <ScrollArea.Scrollbar orientation="vertical" className="storyboard-scrollbar">
+            <ScrollArea.Thumb className="storyboard-scroll-thumb"/>
+          </ScrollArea.Scrollbar>
+          {!storyboard.length && <div className="storyboard-loading">
+            {storyboardError ? <p className="storyboard-status" role="alert">{storyboardError}</p>
+              : storyboardProgress && <ExtractionProgress {...storyboardProgress} label="Building storyboard"/>}
+          </div>}
+        </ScrollArea.Root>
+        <div className="viewer-controls storyboard-controls">
+          <form className="storyboard-gap" onSubmit={event=>{event.preventDefault();commitStoryboardGap()}}>
+            <label htmlFor={imageLayout + '-gap'}>Gap</label>
+            <input id={imageLayout + '-gap'} type="number" aria-label="Storyboard gap in seconds" min="0.1" step="any" required value={gapInput}
+              onChange={event=>setGapInput(event.target.value)}/>
+            <button type="submit" aria-label="Apply storyboard gap" title="Apply gap in seconds"><Icon name="enter"/></button>
+          </form>
+          <CopyImageButton label="Copy storyboard" imageKey={source.url + ':' + storyboardGap} disabled={!storyboard.length} getImage={()=>renderStoryboard(storyboard)}/>
+          <button type="button" className="download-action" disabled={!storyboard.length} onClick={downloadStoryboard}><Icon name="download"/>Download</button>
+        </div>
+      </section>
       : active ? <><Dialog.Trigger className="image-button" title="Expand screenshot" aria-label="Expand screenshot">{viewerImage}</Dialog.Trigger>{viewerControls}</>
       : <><button className={'drop '+(dragging?'dragging':'')} onClick={()=>input.current?.click()} disabled={busy}><span className="drop-icon"><Icon name="upload"/></span><strong>{source?source.name:'Drop a video or image'}</strong><span>{meta?stamp(meta.duration)+' · '+meta.width+' × '+meta.height:'or click to browse files'}</span></button>
       {linkImportEnabled && <button className="link-toggle" onClick={()=>setShowLink(v=>!v)}><Icon name="link"/>Import from link</button>}</>}
@@ -404,9 +515,13 @@ export default function App() {
       {linkImportEnabled && showLink && !busy && <label className="permission-note"><input type="checkbox" checked={permission} onChange={e=>setPermission(e.target.checked)}/> I have permission to use this video.</label>}
       {linkImportEnabled && fallback && !busy && <div className="import-fallback"><a href={fallback.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Open / save video</a><button onClick={()=>input.current?.click()}>Upload saved file</button></div>}
       {error && <p role="alert" className="error">{error}</p>}
+      {source && ready && !progress && <div className="result-view-switch" role="group" aria-label="Result view">
+        <button type="button" aria-pressed={view === 'frames'} onClick={()=>setView('frames')}>Frames</button>
+        <button type="button" aria-pressed={view === 'storyboard'} onClick={()=>setView('storyboard')}>Storyboard</button>
+      </div>}
     </main>
     <div className="dock-wrap">
-      {frames.length>0 && <section className="rail" inert={wave?.direction === 'inward'}><div className="rail-head"><input aria-label="Search timestamps" placeholder="Search timestamp" value={search} onChange={e=>{setSearch(e.target.value);setSelected(null)}}/><span>{visible.length} frames</span><IconButton name="left" label="Scroll thumbnails left" onClick={()=>rail.current?.scrollBy({left:-320,behavior:'smooth'})}/><IconButton name="right" label="Scroll thumbnails right" onClick={()=>rail.current?.scrollBy({left:320,behavior:'smooth'})}/><button className="export-action" disabled={busy||!visible.length} onClick={exportZip}>{exporting?'Exporting…':'Export ZIP'}</button></div>
+      {view === 'frames' && frames.length>0 && <section className="rail" inert={wave?.direction === 'inward'}><div className="rail-head"><input aria-label="Search timestamps" placeholder="Search timestamp" value={search} onChange={e=>{setSearch(e.target.value);setSelected(null)}}/><span>{visible.length} frames</span><IconButton name="left" label="Scroll thumbnails left" onClick={()=>rail.current?.scrollBy({left:-320,behavior:'smooth'})}/><IconButton name="right" label="Scroll thumbnails right" onClick={()=>rail.current?.scrollBy({left:320,behavior:'smooth'})}/><button className="export-action" disabled={busy||!visible.length} onClick={exportZip}>{exporting?'Exporting…':'Export ZIP'}</button></div>
         <ScrollArea.Root className="frame-scroll"><ScrollArea.Viewport className="frame-scroll-viewport" ref={rail}><ScrollArea.Content className="strip">{visible.map(f=><button key={f.id} className="thumb" aria-current={active?.id===f.id} onClick={()=>setSelected(f.id)}><img src={f.url} alt={f.label} loading="lazy"/><span>{f.label}</span></button>)}</ScrollArea.Content></ScrollArea.Viewport><ScrollArea.Scrollbar orientation="horizontal" className="frame-scrollbar"><ScrollArea.Thumb className="frame-scroll-thumb"/></ScrollArea.Scrollbar></ScrollArea.Root></section>}
       {showClip && source && meta && <section className="clip-editor" aria-label="Clip range" inert={wave !== null} data-revealed={wave === null || undefined}>
         <div className="clip-times" aria-hidden="true"><span>{stamp(start)}</span><span>{stamp(end)}</span></div>
@@ -448,14 +563,16 @@ export default function App() {
       </div>
     </div>
   </div>
-    {active && <Dialog.Portal>
+    {(active || expandedPanel) && <Dialog.Portal>
       <Dialog.Backdrop className="morph-backdrop"/>
       <Dialog.Viewport className="morph-viewport">
         <Dialog.Popup className="morph-popup">
-          <Dialog.Title className="sr-only">Screenshot viewer</Dialog.Title>
-          <Dialog.Description className="sr-only">Browse and download extracted screenshots using the previous and next controls.</Dialog.Description>
+          <Dialog.Title className="sr-only">{expandedPanel ? 'Storyboard panel at ' + expandedPanel.label : 'Screenshot viewer'}</Dialog.Title>
+          <Dialog.Description className="sr-only">{expandedPanel ? 'Enlarged storyboard panel.' : 'Browse and download extracted screenshots using the previous and next controls.'}</Dialog.Description>
           <Dialog.Close className="close" aria-label="Close viewer"><Icon name="close"/></Dialog.Close>
-          {viewerImage}{viewerControls}
+          {expandedPanel ? <motion.img layoutId={imageLayout + '-storyboard-' + expandedPanel.id} transition={{type:'spring',stiffness:310,damping:33}}
+            className="large storyboard-expanded-image" src={expandedPanel.url} alt={'Storyboard panel at ' + expandedPanel.label}/>
+            : <>{viewerImage}{viewerControls}</>}
         </Dialog.Popup>
       </Dialog.Viewport>
     </Dialog.Portal>}
