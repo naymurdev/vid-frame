@@ -44,5 +44,3 @@ Built by **Naymur Rahman**.
 - [X @naymur_dev](https://x.com/naymur_dev)
 - [LinkedIn](https://www.linkedin.com/in/naymur-rahman/)
 - [Support my work on Buy Me a Coffee](https://buymeacoffee.com/naymurdev)
-
-The frame viewer adapts the [Motion Primitives morphing dialog](https://motion-primitives.com/docs/morphing-dialog) pattern.
